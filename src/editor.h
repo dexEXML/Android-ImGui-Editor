@@ -241,9 +241,6 @@ std::string JavaInputLive();
 std::string JavaInputPaste();                 // 读系统剪贴板
 void JavaInputCopy(const char* text);         // 写系统剪贴板
 void JavaInputSetText(const char* text);      // 粘贴后把合并结果写回输入框
-// 代码输入：复用同一个透明代理，只切成多行（和改组件名走同一条通路）
-void JavaCodeOpen(const char* text);           // 打开并把文本灌进代理
-void JavaCodeEnd();                            // 收工，代理切回单行
 
 // ----------------------------- 字体 -----------------------------
 // 加载中文字体（自选字体优先，其次系统候选链，最后内置字体）
@@ -342,10 +339,7 @@ private:
     bool showHistory_ = false;
     void SaveUndoStack();          // 撤销栈落盘（退出不丢）
     void LoadUndoStack();
-    void DrawCodePanel();          // 实时 C++ 代码（系统输入法编辑 + 回灌画布/试玩）
     void ExportBuildFiles();       // 导出 CMakeLists.txt + 构建说明
-    void OpenCodeInput();          // 进入代码输入（sysTarget_ = 7）
-    void DrawCodeInputBar();       // 顶部代码输入条（多行实时预览 + 完成/取消）
     void DrawVarsPopup();          // 变量表
     void DrawTreePanel();          // 层级树（组件库同栏切换）
     void DrawVarMonitor();         // 变量监视器（预览里看实时值）
@@ -513,13 +507,8 @@ private:
     bool showImport_ = false;
     std::string importText_;
 
-    // 实时 C++ 代码面板
-    bool showCode_ = false;
     std::string treeFilter_;    // 层级树搜索词（sysTarget_ = 9）
-    int actEditNode_ = -1;      // 正在编辑哪个节点的「动作目标」文本（sysTarget_=7 时用）
-    std::string codeText_;      // 当前显示的源码
-    bool codeFollow_ = true;    // 跟随界面自动重新生成（用户手改后自动关掉）
-    bool codeTouched_ = false;  // 手动编辑过，不再自动覆盖
+    int actEditNode_ = -1;      // 正在编辑哪个节点的「动作目标」文本（sysTarget_=8）
 
     // 输入方式：0 = 系统输入法（走 Java 壳，任意中文都能打） 1 = 内置自绘键盘（兜底）
     int kbMode_ = 0;

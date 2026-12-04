@@ -140,27 +140,6 @@ std::string JavaInputLive() {
     return out;
 }
 
-// ---- 代码输入（复用透明代理，多行模式） ----
-void JavaCodeOpen(const char* text) {
-    if (!g_JReady) return;
-    JNIEnv* env = g_JNIEnv;
-    jstring s = env->NewStringUTF(text ? text : "");
-    jclass cls = env->GetObjectClass(g_JActivity);
-    jmethodID mid = env->GetMethodID(cls, "bridgeOpenCode", "(Ljava/lang/String;)V");
-    if (mid) env->CallVoidMethod(g_JActivity, mid, s);
-    env->DeleteLocalRef(cls);
-    env->DeleteLocalRef(s);
-}
-
-void JavaCodeEnd() {
-    if (!g_JReady) return;
-    JNIEnv* env = g_JNIEnv;
-    jclass cls = env->GetObjectClass(g_JActivity);
-    jmethodID mid = env->GetMethodID(cls, "bridgeEndCode", "()V");
-    if (mid) env->CallVoidMethod(g_JActivity, mid);
-    env->DeleteLocalRef(cls);
-}
-
 // 初始化：绑定 JavaVM、Activity，并验证方法存在（不存在说明装的是旧包）
 static void InitJavaBridge(struct android_app* app) {
     if (g_JReady) return;

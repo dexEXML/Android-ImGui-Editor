@@ -15,6 +15,13 @@
 #include <sys/types.h>
 #include <vector>
 
+// 把一组中文项按当前语言拼成 ImGui 组合框要的 "a\0b\0" 形式
+static std::string JoinT(std::initializer_list<const char*> items) {
+    std::string out;
+    for (const char* it : items) { out += T(it); out += '\0'; }
+    return out;
+}
+
 static void EnsureDirLocal(const std::string& path) {
     std::string cur;
     for (size_t i = 0; i < path.size(); ++i) {
@@ -108,7 +115,6 @@ void Editor::DrawEditorUI() {
 
     DrawStatusBar();
     DrawExportPopup();
-    DrawCodePanel();
     DrawHistoryPanel();
 
     ImGui::End();
@@ -134,7 +140,7 @@ void Editor::DrawExportPopup() {
 
     ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x * 0.82f, io.DisplaySize.y * 0.80f),
                              ImGuiCond_Appearing);
-    if (!ImGui::BeginPopupModal("导出 C++ 代码", nullptr, ImGuiWindowFlags_NoSavedSettings))
+    if (!ImGui::BeginPopupModal(T("导出 C++ 代码"), nullptr, ImGuiWindowFlags_NoSavedSettings))
         return;
 
     // 格式选择
@@ -185,11 +191,11 @@ void Editor::DrawExportPopup() {
     ImGui::PopStyleColor();
     ImGui::EndChild();
 
-    if (ImGui::Button("保存到文件", ImVec2(160, 0))) {
+    if (ImGui::Button(T("保存到文件"), ImVec2(160, 0))) {
         ExportToFile(exportKind_);
     }
     ImGui::SameLine();
-    if (ImGui::Button("配套 CMake", ImVec2(120, 0))) ExportBuildFiles();
+    if (ImGui::Button(T("配套 CMake"), ImVec2(120, 0))) ExportBuildFiles();
     ImGui::SameLine();
     if (ImGui::Button(T("刷新"), ImVec2(100, 0))) {
         exportText_.clear();
@@ -199,7 +205,7 @@ void Editor::DrawExportPopup() {
         else exportText_ = codegen::ModuleSource(roots_, &vars_, &style_);
     }
     ImGui::SameLine();
-    if (ImGui::Button("关闭", ImVec2(100, 0))) ImGui::CloseCurrentPopup();
+    if (ImGui::Button(T("关闭"), ImVec2(100, 0))) ImGui::CloseCurrentPopup();
 
     if (!exportPath_.empty()) {
         ImGui::SameLine();
@@ -223,20 +229,20 @@ void Editor::DrawToolbar() {
 
     // ================= 第一行：文件 / 历史 / 模式 / 画布尺寸 =================
     if (ImGui::Button(T("文件"), ImVec2(bw, 0))) ImGui::OpenPopup("##menu_file");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("新建 / 保存 / 加载 / 导出代码");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", T("新建 / 保存 / 加载 / 导出代码"));
     if (ImGui::BeginPopup("##menu_file")) {
         if (ImGui::MenuItem(T("新建"))) NewProject();
         if (ImGui::MenuItem(T("保存"))) {
             std::string err;
             if (!SaveProject(&err)) {
-                status_ = "保存失败：" + err;
+                status_ = T("保存失败：") + err;
                 statusTime_ = 3.0f;
             }
         }
         if (ImGui::MenuItem(T("加载"))) {
             std::string err;
             if (!LoadProject(&err)) {
-                status_ = "加载失败：" + err;
+                status_ = T("加载失败：") + err;
                 statusTime_ = 3.0f;
             }
         }
@@ -289,7 +295,7 @@ void Editor::DrawToolbar() {
         else if (sizeSel == 1) SetPreviewSize(800, 480);
         else SetPreviewSize(960, 540);
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("画布逻辑尺寸（和最终运行一致）");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", T("画布逻辑尺寸（和最终运行一致）"));
 
     ImGui::SameLine(0, 16.0f);
     if (!dirty_) {
@@ -314,18 +320,18 @@ void Editor::DrawToolbar() {
             status_ = uiEnglish_ ? "Switched to English" : "已切回中文";
             statusTime_ = 1.8f;
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("中文 / English");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", T("中文 / English"));
     }
 
     // ================= 第二行：插入 / 资源 / 视图 / 编辑 =================
     if (ImGui::Button(T("插入"), ImVec2(bw, 0))) ImGui::OpenPopup("##menu_insert");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("界面模板：登录框 / 设置页 / 工具栏 / 弹窗");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", T("界面模板：登录框 / 设置页 / 工具栏 / 弹窗"));
     if (ImGui::BeginPopup("##menu_insert")) {
         ImGui::TextDisabled("%s", T("界面模板"));
-        if (ImGui::MenuItem("登录框")) AddTemplate(0);
-        if (ImGui::MenuItem("设置页")) AddTemplate(1);
-        if (ImGui::MenuItem("工具栏")) AddTemplate(2);
-        if (ImGui::MenuItem("消息弹窗")) AddTemplate(3);
+        if (ImGui::MenuItem(T("登录框"))) AddTemplate(0);
+        if (ImGui::MenuItem(T("设置页"))) AddTemplate(1);
+        if (ImGui::MenuItem(T("工具栏"))) AddTemplate(2);
+        if (ImGui::MenuItem(T("消息弹窗"))) AddTemplate(3);
         ImGui::EndPopup();
     }
 
@@ -335,7 +341,7 @@ void Editor::DrawToolbar() {
         std::snprintf(res, sizeof(res), "%s %d", T("资源"), (int)vars_.size());
         if (ImGui::Button(res, ImVec2(bw + 16.0f, 0))) ImGui::OpenPopup("##menu_res");
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("变量 / 场景 / 素材 / 字体 / 样式 / 导入");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", T("变量 / 场景 / 素材 / 字体 / 样式 / 导入"));
     if (ImGui::BeginPopup("##menu_res")) {
         char vb[48];
         std::snprintf(vb, sizeof(vb), "%s  (%d)", T("变量表"), (int)vars_.size());
@@ -357,14 +363,13 @@ void Editor::DrawToolbar() {
 
     ImGui::SameLine(0, gap);
     if (ImGui::Button(T("视图"), ImVec2(bw, 0))) ImGui::OpenPopup("##menu_view");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("检查器 / 监视 / 统计 / 动画 / 输入法 / 语言 / 日志");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", T("检查器 / 监视 / 统计 / 动画 / 输入法 / 语言 / 日志"));
     if (ImGui::BeginPopup("##menu_view")) {
         ImGui::MenuItem(T("检查器"), nullptr, &showInspector_);
         ImGui::MenuItem(T("变量监视"), nullptr, &showVarMonitor_);
         ImGui::MenuItem(T("性能统计"), nullptr, &showStats_);
         ImGui::MenuItem(T("动画演示"), nullptr, &showAnim_);
-        ImGui::MenuItem(T("C++ 代码"), nullptr, &showCode_);
-        ImGui::MenuItem("历史记录", nullptr, &showHistory_);
+        ImGui::MenuItem(T("历史记录"), nullptr, &showHistory_);
         ImGui::Separator();
         if (ImGui::MenuItem(kbMode_ == 0 ? T("输入法 · 系统") : T("输入法 · 内置"))) {
             kbMode_ = (kbMode_ == 0) ? 1 : 0;
@@ -387,7 +392,7 @@ void Editor::DrawToolbar() {
             }
             if (dump.empty()) dump = "没有日志文件（native 可能根本没启动）";
             JavaInputCopy(dump.c_str());
-            status_ = "启动日志已复制到剪贴板，直接粘贴发出去";
+            status_ = T("启动日志已复制到剪贴板，直接粘贴发出去");
             statusTime_ = 3.0f;
         }
         ImGui::EndPopup();
@@ -405,7 +410,7 @@ void Editor::DrawToolbar() {
             if (ImGui::Button(T("编辑"), ImVec2(bw, 0))) ImGui::OpenPopup("##menu_edit");
         }
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("多选 / 复制 / 删除 / 解散组合");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", T("多选 / 复制 / 删除 / 解散组合"));
     if (ImGui::BeginPopup("##menu_edit")) {
         bool ms = multiSel_;
         if (ImGui::MenuItem(T("多选模式"), "M", &ms)) {
@@ -426,14 +431,14 @@ void Editor::DrawToolbar() {
     }
 
     ImGui::SameLine(0, 18.0f);
-    ImGui::TextDisabled("选中容器 → 新控件进容器");
+    ImGui::TextDisabled("%s", T("选中容器 → 新控件进容器"));
 
     ImGui::PopStyleVar();
 
     // 菜单里点了导出：等这一帧的弹窗都关掉再开，避免嵌套
     if (openExportPopup) {
         openExportPopup = false;
-        ImGui::OpenPopup("导出 C++ 代码");
+        ImGui::OpenPopup(T("导出 C++ 代码"));
     }
 }
 
@@ -479,7 +484,7 @@ void Editor::DrawPalettePanel() {
     if (!paletteFilter_.empty()) {
         if (ImGui::SmallButton(T("清除筛选"))) paletteFilter_.clear();
         ImGui::SameLine();
-        ImGui::TextDisabled("匹配中");
+        ImGui::TextDisabled("%s", T("匹配中"));
     }
     ImGui::Separator();
 
@@ -552,7 +557,7 @@ void Editor::DrawPalettePanel() {
     }
     if (filtering && hits == 0) {
         ImGui::TextColored(ImVec4(0.90f, 0.55f, 0.30f, 1.0f), "%s", T("没有匹配的组件"));
-        ImGui::TextDisabled("试试：文本 / 按钮 / 表格");
+        ImGui::TextDisabled("%s", T("试试：文本 / 按钮 / 表格"));
     }
 
     ImGui::Spacing();
@@ -595,13 +600,13 @@ void Editor::DrawPreviewPanel() {
         previewPanX_ = 0.0f;
         previewPanY_ = 0.0f;
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("缩放与平移复位");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", T("缩放与平移复位"));
     // 检查器 / 监视 / 统计 / 动画 都收进工具栏的「视图」菜单，预览头只留缩放
 
     ImVec2 avail = ImGui::GetContentRegionAvail();
     if (avail.x < 40.0f || avail.y < 40.0f) return;
     if (previewW_ <= 0 || previewH_ <= 0) {
-        ImGui::TextDisabled("预览画布尚未创建");
+        ImGui::TextDisabled("%s", T("预览画布尚未创建"));
         return;
     }
 
@@ -625,7 +630,7 @@ void Editor::DrawPreviewPanel() {
 
     if (!previewTex_) {
         ImGui::Dummy(imgSize);
-        ImGui::TextDisabled("预览初始化中…");
+        ImGui::TextDisabled("%s", T("预览初始化中…"));
         return;
     }
 
@@ -672,13 +677,13 @@ void Editor::DrawPreviewPanel() {
             }
             if (multiSel_ && hit >= 0) {
                 ToggleSelect(hit);
-                status_ = "多选：已选 " + std::to_string(selIds_.size()) + " 个";
+                status_ = T("多选：已选 ") + std::to_string(selIds_.size()) + " 个";
                 statusTime_ = 1.6f;
             } else {
                 SelectNode(hit);
             }
             if (hit < 0) {
-                status_ = "已取消选择";
+                status_ = T("已取消选择");
                 statusTime_ = 1.5f;
             }
         }
@@ -703,7 +708,7 @@ void Editor::DrawPreviewPanel() {
         ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.25f, 1.0f),
                            "试玩模式：画布已锁定，触摸直接交给控件（拖窗口请在预览里按住拖）");
     } else {
-        ImGui::TextDisabled("编辑模式：轻点控件即选中，拖动＝平移画布");
+        ImGui::TextDisabled("%s", T("编辑模式：轻点控件即选中，拖动＝平移画布"));
     }
 }
 
@@ -712,7 +717,7 @@ void Editor::DrawPropertyPanel() {
     // 多选：批量视图优先，这里只做能批量做的事
     if (HasMulti()) {
         ImGui::TextColored(ImVec4(0.30f, 0.55f, 0.96f, 1.0f), "已选 %d 个控件", (int)selIds_.size());
-        ImGui::TextDisabled("多选模式 · 只给批量操作");
+        ImGui::TextDisabled("%s", T("多选模式 · 只给批量操作"));
         ImGui::Separator();
 
         float q = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
@@ -741,7 +746,7 @@ void Editor::DrawPropertyPanel() {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(90.0f);
         ImGui::DragFloat("##gridsz", &gridSize_, 0.5f, 2.0f, 64.0f, "格 %.0f");
-        ImGui::TextDisabled("居中/等距只动窗口，其余控件是流式布局");
+        ImGui::TextDisabled("%s", T("居中/等距只动窗口，其余控件是流式布局"));
 
         ImGui::Separator();
         ImGui::TextDisabled("%s", T("批量绑定变量（只绑类型相符的）"));
@@ -753,11 +758,11 @@ void Editor::DrawPropertyPanel() {
                 if (ImGui::Selectable(item.c_str())) {
                     PushUndo();
                     int hit = BindSelectedToVar(vars_[i].name);
-                    status_ = "已绑定 " + std::to_string(hit) + " 个控件到 " + vars_[i].name;
+                    status_ = T("已绑定 ") + std::to_string(hit) + " 个控件到 " + vars_[i].name;
                     statusTime_ = 2.0f;
                 }
             }
-            if (vars_.empty()) ImGui::TextDisabled("变量表还是空的");
+            if (vars_.empty()) ImGui::TextDisabled("%s", T("变量表还是空的"));
             ImGui::EndCombo();
         }
 
@@ -782,7 +787,7 @@ void Editor::DrawPropertyPanel() {
             return;      // 节点已经被搬进新组合里，这一帧不能再碰旧指针
         }
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("把这一批打包成一个控件，导出成独立的 DrawXxx() 函数");
+            ImGui::SetTooltip("%s", T("把这一批打包成一个控件，导出成独立的 DrawXxx() 函数"));
 
         if (ImGui::Button(T("退出多选"), ImVec2(-1, 0))) {
             multiSel_ = false;
@@ -797,7 +802,7 @@ void Editor::DrawPropertyPanel() {
     if (!n) {
         ImGui::TextDisabled("%s", T("未选中控件"));
         ImGui::Separator();
-        ImGui::TextWrapped("在中间预览里点一个控件，这里就能改它的属性。");
+        ImGui::TextWrapped("%s", T("在中间预览里点一个控件，这里就能改它的属性。"));
         return;
     }
 
@@ -845,7 +850,7 @@ void Editor::DrawPropertyPanel() {
         if (ImGui::Button(T("封装"), ImVec2(q, 0))) wrapNow = true;
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("把选中的控件打包成一个组合控件，导出成独立函数");
+            ImGui::SetTooltip("%s", T("把选中的控件打包成一个组合控件，导出成独立函数"));
         ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.46f, 0.15f, 0.17f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.58f, 0.19f, 0.22f, 1.0f));
@@ -911,9 +916,9 @@ void Editor::DrawPropertyPanel() {
                         TouchProject();
                     }
                 }
-                if (!any) ImGui::TextDisabled("还没有 %s 类型的变量", VarKindName(need));
+                if (!any) ImGui::TextDisabled(T("还没有 %s 类型的变量"), VarKindName(need));
                 ImGui::Separator();
-                if (ImGui::Selectable("＋ 新建变量并绑定")) {
+                if (ImGui::Selectable(T("＋ 新建变量并绑定"))) {
                     int idx = NewVar(need);
                     if (idx >= 0 && idx < (int)vars_.size()) n->bindVarName = vars_[idx].name;
                 }
@@ -933,28 +938,28 @@ void Editor::DrawPropertyPanel() {
         {
             std::string fn = "Draw" + (n->extra.empty() ? ("Widget" + std::to_string(n->id)) : n->extra) + "()";
             if (ImGui::Button(fn.c_str(), ImVec2(-1, 0))) OpenInput(5, n);
-            ImGui::TextDisabled("函数名 · 只保留字母数字下划线");
+            ImGui::TextDisabled("%s", T("函数名 · 只保留字母数字下划线"));
         }
         float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-        if (ImGui::Button("解散组合", ImVec2(half, 0))) {
+        if (ImGui::Button(T("解散组合"), ImVec2(half, 0))) {
             int cid = n->id;
             UnwrapComposite(cid);
             return;
         }
         ImGui::SameLine();
-        ImGui::TextDisabled("子控件 %d 个", (int)n->children.size());
-        ImGui::TextDisabled("导出时其它地方只留一行 DrawXxx() 调用");
+        ImGui::TextDisabled(T("子控件 %d 个"), (int)n->children.size());
+        ImGui::TextDisabled("%s", T("导出时其它地方只留一行 DrawXxx() 调用"));
     }
 
     // ---- 交互绑定：点这个控件干什么（导出时会生成对应语句）----
     {
         ImGui::Separator();
         ImGui::TextDisabled("%s", T("交互 · 点了干什么"));
-        static const char* kActNames = "无\0切到场景\0变量 +1\0变量 -1\0切换窗口可见\0弹提示\0";
+        std::string kActNames = JoinT({"无", "切到场景", "变量 +1", "变量 -1", "切换窗口可见", "弹提示"});
         int before = n->actType;
         int want = before;
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::Combo("##acttype", &want, kActNames)) {
+        if (ImGui::Combo("##acttype", &want, kActNames.c_str())) {
             if (want != before) {
                 n->actType = before;
                 PushUndo();
@@ -1035,11 +1040,11 @@ void Editor::DrawPropertyPanel() {
     {
         ImGui::Separator();
         ImGui::TextDisabled("%s", T("锚点 · 相对父容器"));
-        static const char* kAnchors = "跟随流式\0左上\0上中\0右上\0左中\0居中\0右中\0左下\0下中\0右下\0";
+        std::string kAnchors = JoinT({"跟随流式", "左上", "上中", "右上", "左中", "居中", "右中", "左下", "下中", "右下"});
         int beforeA = n->anchor;
         int wantA = beforeA;
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::Combo("##anchor", &wantA, kAnchors)) {
+        if (ImGui::Combo("##anchor", &wantA, kAnchors.c_str())) {
             if (wantA != beforeA) {
                 n->anchor = beforeA;
                 PushUndo();
@@ -1058,14 +1063,14 @@ void Editor::DrawPropertyPanel() {
             int ax = (n->anchor - 1) % 3, ay = (n->anchor - 1) / 3;
             const char* hx = (ax == 0) ? "左" : (ax == 1) ? "水平居中" : "右";
             const char* hy = (ay == 0) ? "上" : (ay == 1) ? "垂直居中" : "下";
-            ImGui::TextDisabled("%s / %s · 偏移从锚点算起", hx, hy);
+            ImGui::TextDisabled(T("%s / %s · 偏移从锚点算起"), hx, hy);
         }
     }
 
     // 容器：子项排列方式（影响预览和导出代码，两边一致）
     if (kNodeTypes[n->type].container) {
         ImGui::Separator();
-        ImGui::TextDisabled("子项自动排列");
+        ImGui::TextDisabled("%s", T("子项自动排列"));
         int before = n->layout;
         int want = before;
         if (ImGui::RadioButton(T("垂直"), before == 0)) want = 0;
@@ -1088,15 +1093,15 @@ void Editor::DrawPropertyPanel() {
             }
         }
         if (n->layout == 1)
-            ImGui::TextDisabled("水平：子项之间自动插 SameLine，放不下会溢出容器");
+            ImGui::TextDisabled("%s", T("水平：子项之间自动插 SameLine，放不下会溢出容器"));
     }
 
     // 容器节点：一键把子项圈进多选，接着就能批量改
     if (kNodeTypes[n->type].container && !n->children.empty()) {
         ImGui::Separator();
-        ImGui::TextDisabled("子项批量处理（%d 个直接子项）", (int)n->children.size());
+        ImGui::TextDisabled(T("子项批量处理（%d 个直接子项）"), (int)n->children.size());
         float cq = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-        if (ImGui::Button("选中全部子项", ImVec2(cq, 0))) {
+        if (ImGui::Button(T("选中全部子项"), ImVec2(cq, 0))) {
             std::vector<int> ids;
             std::function<void(const std::vector<Node>&)> pick = [&](const std::vector<Node>& list) {
                 for (size_t k = 0; k < list.size(); ++k) {
@@ -1109,11 +1114,11 @@ void Editor::DrawPropertyPanel() {
             multiSel_ = !ids.empty();
             if (!ids.empty()) selectedId_ = ids.back();
             previewDirty_ = true;
-            status_ = "已选中 " + std::to_string(ids.size()) + " 个子项";
+            status_ = T("已选中 ") + std::to_string(ids.size()) + " 个子项";
             statusTime_ = 1.8f;
         }
         ImGui::SameLine();
-        if (ImGui::Button("只选同类子项", ImVec2(cq, 0))) {
+        if (ImGui::Button(T("只选同类子项"), ImVec2(cq, 0))) {
             std::vector<int> ids;
             std::function<void(const std::vector<Node>&)> pick2 = [&](const std::vector<Node>& list) {
                 for (size_t k = 0; k < list.size(); ++k) {
@@ -1130,7 +1135,7 @@ void Editor::DrawPropertyPanel() {
                 multiSel_ = true;
                 selectedId_ = ids.back();
                 previewDirty_ = true;
-                status_ = "已选中 " + std::to_string(ids.size()) + " 个同类子项";
+                status_ = T("已选中 ") + std::to_string(ids.size()) + " 个同类子项";
                 statusTime_ = 1.8f;
             }
         }
@@ -1172,11 +1177,11 @@ void Editor::DrawPropertyPanel() {
                 n->height = wh[1];
                 TouchProject();
             }
-            ImGui::TextDisabled("按钮尺寸");
+            ImGui::TextDisabled("%s", T("按钮尺寸"));
             break;
         }
         case NODE_CHECKBOX: {
-            if (ImGui::Checkbox("默认勾选", &n->boolValue)) TouchProject();
+            if (ImGui::Checkbox(T("默认勾选"), &n->boolValue)) TouchProject();
             break;
         }
         case NODE_SLIDER: {
@@ -1189,22 +1194,22 @@ void Editor::DrawPropertyPanel() {
                 n->sliderValue = r[2];
                 TouchProject();
             }
-            ImGui::TextDisabled("区间与默认值");
+            ImGui::TextDisabled("%s", T("区间与默认值"));
             break;
         }
         case NODE_INPUTTEXT: {
-            ImGui::TextDisabled("缓冲区固定 %d 字节", (int)sizeof(n->textBuf));
+            ImGui::TextDisabled(T("缓冲区固定 %d 字节"), (int)sizeof(n->textBuf));
             break;
         }
         case NODE_COMBO: {
             std::string btnText = n->comboItems.empty() ? "（空）" : n->comboItems;
             btnText += "##combo btn";
             if (ImGui::Button(btnText.c_str(), ImVec2(-1, 0))) OpenInput(2, n);
-            ImGui::TextDisabled("下拉选项 · 逗号分隔");
+            ImGui::TextDisabled("%s", T("下拉选项 · 逗号分隔"));
             break;
         }
         case NODE_COLOREDIT3: {
-            ImGui::Combo("形态##colmode", &n->aux, "拾色条 Edit3\0拾色条 Edit4\0调色盘 Picker3\0调色盘 Picker4\0", 4);
+            ImGui::Combo(T("形态##colmode"), &n->aux, JoinT({"拾色条 Edit3", "拾色条 Edit4", "调色盘 Picker3", "调色盘 Picker4"}).c_str(), 4);
             if (ImGui::IsItemDeactivatedAfterEdit()) TouchProject();
             ImVec4 c4 = ImGui::ColorConvertU32ToFloat4(n->color);
             bool ch = false;
@@ -1214,7 +1219,7 @@ void Editor::DrawPropertyPanel() {
                 n->color = ImGui::ColorConvertFloat4ToU32(c4);
                 TouchProject();
             }
-            ImGui::TextDisabled("颜色值 · 预览和导出一致");
+            ImGui::TextDisabled("%s", T("颜色值 · 预览和导出一致"));
             break;
         }
         case NODE_DRAGFLOAT: {
@@ -1227,18 +1232,18 @@ void Editor::DrawPropertyPanel() {
                 n->sliderMax = r[2];
                 TouchProject();
             }
-            ImGui::TextDisabled("当前值 / 区间");
+            ImGui::TextDisabled("%s", T("当前值 / 区间"));
             float sp = n->step;
-            if (ImGui::DragFloat("拖拽步长", &sp, 0.01f, 0.01f, 100.0f, "%.2f")) {
+            if (ImGui::DragFloat(T("拖拽步长"), &sp, 0.01f, 0.01f, 100.0f, "%.2f")) {
                 n->step = sp;
                 TouchProject();
             }
             break;
         }
         case NODE_INPUTINT: {
-            if (ImGui::DragInt("默认值", &n->intValue, 1, -1000000, 1000000)) TouchProject();
+            if (ImGui::DragInt(T("默认值"), &n->intValue, 1, -1000000, 1000000)) TouchProject();
             float sp = n->step;
-            if (ImGui::DragFloat("步进", &sp, 1.0f, 1.0f, 1000.0f, "%.0f")) {
+            if (ImGui::DragFloat(T("步进"), &sp, 1.0f, 1.0f, 1000.0f, "%.0f")) {
                 n->step = sp;
                 TouchProject();
             }
@@ -1248,27 +1253,27 @@ void Editor::DrawPropertyPanel() {
             std::string btnText2 = n->comboItems.empty() ? "（空）" : n->comboItems;
             btnText2 += "##radioitems";
             if (ImGui::Button(btnText2.c_str(), ImVec2(-1, 0))) OpenInput(2, n);
-            ImGui::TextDisabled("单选选项 · 逗号分隔");
+            ImGui::TextDisabled("%s", T("单选选项 · 逗号分隔"));
             if (n->comboIndex < 0) n->comboIndex = 0;
             break;
         }
         case NODE_TABLE: {
             int c = n->cols;
-            if (ImGui::DragInt("列数", &c, 1, 1, 16)) {
+            if (ImGui::DragInt(T("列数"), &c, 1, 1, 16)) {
                 n->cols = c;
                 TouchProject();
             }
-            ImGui::TextDisabled("子控件按顺序铺进单元格");
+            ImGui::TextDisabled("%s", T("子控件按顺序铺进单元格"));
             break;
         }
         case NODE_PROGRESSBAR: {
             float pct = n->sliderValue * 100.0f;
-            if (ImGui::DragFloat("进度 %", &pct, 1.0f, 0.0f, 100.0f, "%.0f%%")) {
+            if (ImGui::DragFloat(T("进度 %"), &pct, 1.0f, 0.0f, 100.0f, "%.0f%%")) {
                 n->sliderValue = pct / 100.0f;
                 TouchProject();
             }
             float w = n->width;
-            if (ImGui::DragFloat("宽度", &w, 1.0f, 40.0f, 4000.0f, "%.0f")) {
+            if (ImGui::DragFloat(T("宽度"), &w, 1.0f, 40.0f, 4000.0f, "%.0f")) {
                 n->width = w;
                 TouchProject();
             }
@@ -1276,12 +1281,12 @@ void Editor::DrawPropertyPanel() {
         }
         case NODE_INPUTFLOAT: {
             float v = n->sliderValue;
-            if (ImGui::DragFloat("默认值", &v, 0.05f, -1e6f, 1e6f, "%.2f")) {
+            if (ImGui::DragFloat(T("默认值"), &v, 0.05f, -1e6f, 1e6f, "%.2f")) {
                 n->sliderValue = v;
                 TouchProject();
             }
             float sp = n->step;
-            if (ImGui::DragFloat("步进", &sp, 0.01f, 0.01f, 100.0f, "%.2f")) {
+            if (ImGui::DragFloat(T("步进"), &sp, 0.01f, 0.01f, 100.0f, "%.2f")) {
                 n->step = sp;
                 TouchProject();
             }
@@ -1289,17 +1294,17 @@ void Editor::DrawPropertyPanel() {
         }
         case NODE_SLIDERINT:
         case NODE_DRAGINT: {
-            ImGui::DragInt("当前值", &n->intValue, 1, -1000000, 1000000);
+            ImGui::DragInt(T("当前值"), &n->intValue, 1, -1000000, 1000000);
             if (ImGui::IsItemDeactivatedAfterEdit()) TouchProject();
             int lo = (int)n->sliderMin, hi = (int)n->sliderMax;
-            if (ImGui::DragIntRange2("区间", &lo, &hi, 1.0f, -1000000, 1000000)) {
+            if (ImGui::DragIntRange2(T("区间"), &lo, &hi, 1.0f, -1000000, 1000000)) {
                 n->sliderMin = (float)lo;
                 n->sliderMax = (float)hi;
                 TouchProject();
             }
             if (n->type == NODE_DRAGINT) {
                 float sp = n->step;
-                if (ImGui::DragFloat("步长", &sp, 0.1f, 0.1f, 100.0f, "%.1f")) {
+                if (ImGui::DragFloat(T("步长"), &sp, 0.1f, 0.1f, 100.0f, "%.1f")) {
                     n->step = sp;
                     TouchProject();
                 }
@@ -1307,9 +1312,9 @@ void Editor::DrawPropertyPanel() {
             break;
         }
         case NODE_SELECTABLE: {
-            if (ImGui::Checkbox("默认选中", &n->boolValue)) TouchProject();
+            if (ImGui::Checkbox(T("默认选中"), &n->boolValue)) TouchProject();
             float w = n->width;
-            if (ImGui::DragFloat("宽度", &w, 1.0f, 40.0f, 4000.0f, "%.0f")) {
+            if (ImGui::DragFloat(T("宽度"), &w, 1.0f, 40.0f, 4000.0f, "%.0f")) {
                 n->width = w;
                 TouchProject();
             }
@@ -1319,7 +1324,7 @@ void Editor::DrawPropertyPanel() {
             std::string btnText3 = n->comboItems.empty() ? "（空）" : n->comboItems;
             btnText3 += "##listboxitems";
             if (ImGui::Button(btnText3.c_str(), ImVec2(-1, 0))) OpenInput(2, n);
-            ImGui::TextDisabled("列表项 · 逗号分隔");
+            ImGui::TextDisabled("%s", T("列表项 · 逗号分隔"));
             float wh2[2] = {n->width, n->height};
             ImGui::SetNextItemWidth(-1);
             if (ImGui::DragFloat2("##lbsize", wh2, 1.0f, 40.0f, 4000.0f, "宽 %.0f / 高 %.0f")) {
@@ -1330,10 +1335,10 @@ void Editor::DrawPropertyPanel() {
             break;
         }
         case NODE_PLOTLINES: {
-            ImGui::Combo("形态##plotmode", &n->aux, "折线 PlotLines\0直方图 PlotHistogram\0", 2);
+            ImGui::Combo(T("形态##plotmode"), &n->aux, JoinT({"折线 PlotLines", "直方图 PlotHistogram"}).c_str(), 2);
             if (ImGui::IsItemDeactivatedAfterEdit()) TouchProject();
             int cnt = n->cols;
-            if (ImGui::DragInt("数据点数", &cnt, 1, 6, 64)) {
+            if (ImGui::DragInt(T("数据点数"), &cnt, 1, 6, 64)) {
                 n->cols = cnt;
                 TouchProject();
             }
@@ -1354,23 +1359,23 @@ void Editor::DrawPropertyPanel() {
                 n->height = wh4[1];
                 TouchProject();
             }
-            ImGui::TextDisabled("带边框的子区域，可继续往里加控件");
+            ImGui::TextDisabled("%s", T("带边框的子区域，可继续往里加控件"));
             float al2 = n->alpha;
-            if (ImGui::SliderFloat("背景不透明度##childalpha", &al2, 0.05f, 1.0f, "%.2f")) {
+            if (ImGui::SliderFloat(T("背景不透明度##childalpha"), &al2, 0.05f, 1.0f, "%.2f")) {
                 n->alpha = al2;
                 TouchProject();
             }
-            ImGui::TextDisabled("子区域背景不透明度");
+            ImGui::TextDisabled("%s", T("子区域背景不透明度"));
             break;
         }
         case NODE_GROUP:
-            ImGui::TextDisabled("无边框分组：子控件按顺序排，用来整块移动");
+            ImGui::TextDisabled("%s", T("无边框分组：子控件按顺序排，用来整块移动"));
             break;
         case NODE_TEXT_DISABLED:
-            ImGui::TextDisabled("灰色小字，用来写注释、说明");
+            ImGui::TextDisabled("%s", T("灰色小字，用来写注释、说明"));
             break;
         case NODE_LABEL_TEXT:
-            ImGui::TextDisabled("左边是灰标签，右边是值");
+            ImGui::TextDisabled("%s", T("左边是灰标签，右边是值"));
             break;
         case NODE_IMAGE:
         case NODE_IMAGE_BUTTON: {
@@ -1381,11 +1386,11 @@ void Editor::DrawPropertyPanel() {
                 n->height = wh5[1];
                 TouchProject();
             }
-            ImGui::TextDisabled("预览画的是占位网格，导出时传纹理");
+            ImGui::TextDisabled("%s", T("预览画的是占位网格，导出时传纹理"));
             break;
         }
         case NODE_ARROW_BUTTON: {
-            ImGui::Combo("方向##arrowdir", &n->aux, "上\0下\0左\0右\0", 4);
+            ImGui::Combo(T("方向##arrowdir"), &n->aux, JoinT({"上", "下", "左", "右"}).c_str(), 4);
             if (ImGui::IsItemDeactivatedAfterEdit()) TouchProject();
             break;
         }
@@ -1397,7 +1402,7 @@ void Editor::DrawPropertyPanel() {
                 n->height = wh6[1];
                 TouchProject();
             }
-            ImGui::TextDisabled("看不见但能点中：盖在图片上做热区");
+            ImGui::TextDisabled("%s", T("看不见但能点中：盖在图片上做热区"));
             break;
         }
         case NODE_COLOR_BUTTON: {
@@ -1417,22 +1422,22 @@ void Editor::DrawPropertyPanel() {
         }
         case NODE_CHECKBOX_FLAGS: {
             int bit = n->aux;
-            if (ImGui::DragInt("第几位 bit", &bit, 1, 0, 30)) {
+            if (ImGui::DragInt(T("第几位 bit"), &bit, 1, 0, 30)) {
                 n->aux = bit;
                 TouchProject();
             }
-            ImGui::TextDisabled("导出 CheckboxFlags(..., 1 << bit)");
+            ImGui::TextDisabled("%s", T("导出 CheckboxFlags(..., 1 << bit)"));
             break;
         }
         case NODE_MENU_BAR:
-            ImGui::TextDisabled("放在窗口里的第一个位置，子控件放「菜单」");
+            ImGui::TextDisabled("%s", T("放在窗口里的第一个位置，子控件放「菜单」"));
             break;
         case NODE_MENU:
-            ImGui::TextDisabled("子控件是菜单项，可继续加子菜单");
+            ImGui::TextDisabled("%s", T("子控件是菜单项，可继续加子菜单"));
             break;
         case NODE_MENU_ITEM:
-            if (ImGui::Checkbox("默认选中", &n->boolValue)) TouchProject();
-            ImGui::TextDisabled("导出 MenuItem，快捷键用代码行补");
+            if (ImGui::Checkbox(T("默认选中"), &n->boolValue)) TouchProject();
+            ImGui::TextDisabled("%s", T("导出 MenuItem，快捷键用代码行补"));
             break;
         case NODE_INPUTTEXT_ML: {
             float wh8[2] = {n->width, n->height};
@@ -1445,18 +1450,18 @@ void Editor::DrawPropertyPanel() {
             break;
         }
         case NODE_INPUTTEXT_HINT:
-            ImGui::TextDisabled("空着时显示下面的占位提示");
+            ImGui::TextDisabled("%s", T("空着时显示下面的占位提示"));
             break;
         case NODE_NUM2:
         case NODE_NUM3:
         case NODE_NUM4: {
-            ImGui::Combo("形态##nummode", &n->aux, "拖拽 Drag\0滑块 Slider\0输入 Input\0", 3);
+            ImGui::Combo(T("形态##nummode"), &n->aux, JoinT({"拖拽 Drag", "滑块 Slider", "输入 Input"}).c_str(), 3);
             if (ImGui::IsItemDeactivatedAfterEdit()) TouchProject();
             float vals[4] = {n->vec[0], n->vec[1], n->vec[2], n->vec[3]};
             bool ch2 = false;
-            if (n->type == NODE_NUM2)      ch2 = ImGui::DragFloat2("默认值##vec", vals, 0.1f);
-            else if (n->type == NODE_NUM3) ch2 = ImGui::DragFloat3("默认值##vec", vals, 0.1f);
-            else                           ch2 = ImGui::DragFloat4("默认值##vec", vals, 0.1f);
+            if (n->type == NODE_NUM2)      ch2 = ImGui::DragFloat2(T("默认值##vec"), vals, 0.1f);
+            else if (n->type == NODE_NUM3) ch2 = ImGui::DragFloat3(T("默认值##vec"), vals, 0.1f);
+            else                           ch2 = ImGui::DragFloat4(T("默认值##vec"), vals, 0.1f);
             if (ch2) {
                 for (int k = 0; k < 4; ++k) n->vec[k] = vals[k];
                 TouchProject();
@@ -1472,7 +1477,7 @@ void Editor::DrawPropertyPanel() {
             }
             if (n->aux == 0) {
                 float sp2 = n->step;
-                if (ImGui::DragFloat("步长", &sp2, 0.01f, 0.01f, 100.0f, "%.2f")) {
+                if (ImGui::DragFloat(T("步长"), &sp2, 0.01f, 0.01f, 100.0f, "%.2f")) {
                     n->step = sp2;
                     TouchProject();
                 }
@@ -1481,7 +1486,7 @@ void Editor::DrawPropertyPanel() {
         }
         case NODE_SLIDER_ANGLE: {
             float ang = n->sliderValue * 57.29578f;
-            if (ImGui::DragFloat("角度 deg", &ang, 1.0f, -360.0f, 360.0f, "%.0f")) {
+            if (ImGui::DragFloat(T("角度 deg"), &ang, 1.0f, -360.0f, 360.0f, "%.0f")) {
                 n->sliderValue = ang * 0.01745329f;
                 TouchProject();
             }
@@ -1489,7 +1494,7 @@ void Editor::DrawPropertyPanel() {
         }
         case NODE_CODE:
             ImGui::TextWrapped("%s", n->extra.empty() ? "（空）" : n->extra.c_str());
-            ImGui::TextDisabled("原样写进导出代码，缩进自动对齐");
+            ImGui::TextDisabled("%s", T("原样写进导出代码，缩进自动对齐"));
             break;
         case NODE_DUMMY: {
             float wh9[2] = {n->width, n->height};
@@ -1502,14 +1507,14 @@ void Editor::DrawPropertyPanel() {
             break;
         }
         case NODE_TEXTWRAP:
-            ImGui::TextDisabled("文本会按可用宽度自动换行");
+            ImGui::TextDisabled("%s", T("文本会按可用宽度自动换行"));
             break;
         case NODE_TREE:
-            ImGui::TextDisabled("子控件是树节点内的内容");
+            ImGui::TextDisabled("%s", T("子控件是树节点内的内容"));
             break;
         case NODE_TABBAR:
-            ImGui::TextDisabled("每个子节点的名字就是标签页名");
-            ImGui::TextDisabled("选中页（缩进块）再加控件");
+            ImGui::TextDisabled("%s", T("每个子节点的名字就是标签页名"));
+            ImGui::TextDisabled("%s", T("选中页（缩进块）再加控件"));
             break;
         case NODE_WINDOW: {
             float wh[2] = {n->width, n->height};
@@ -1520,25 +1525,25 @@ void Editor::DrawPropertyPanel() {
                 n->applySizeOnce = true;
                 TouchProject();
             }
-            ImGui::TextDisabled("窗口初始尺寸");
-            if (ImGui::Checkbox("无标题栏", &n->noTitleBar)) TouchProject();
-            if (ImGui::Checkbox("禁止缩放", &n->noResize)) TouchProject();
-            if (ImGui::Checkbox("禁止折叠", &n->noCollapse)) TouchProject();
-            if (ImGui::Checkbox("锁定位置", &n->noMove)) TouchProject();
-            if (ImGui::Checkbox("隐藏滚动条", &n->noScrollbar)) TouchProject();
-            if (ImGui::Checkbox("按内容自动收缩", &n->autoResize)) TouchProject();
-            if (ImGui::Checkbox("右上角可关闭", &n->closable)) {
+            ImGui::TextDisabled("%s", T("窗口初始尺寸"));
+            if (ImGui::Checkbox(T("无标题栏"), &n->noTitleBar)) TouchProject();
+            if (ImGui::Checkbox(T("禁止缩放"), &n->noResize)) TouchProject();
+            if (ImGui::Checkbox(T("禁止折叠"), &n->noCollapse)) TouchProject();
+            if (ImGui::Checkbox(T("锁定位置"), &n->noMove)) TouchProject();
+            if (ImGui::Checkbox(T("隐藏滚动条"), &n->noScrollbar)) TouchProject();
+            if (ImGui::Checkbox(T("按内容自动收缩"), &n->autoResize)) TouchProject();
+            if (ImGui::Checkbox(T("右上角可关闭"), &n->closable)) {
                 if (n->closable) n->boolValue = true;
                 TouchProject();
             }
             if (n->closable)
-                ImGui::TextDisabled("点 X 只会在预览里闪一下，导出带 open 变量");
+                ImGui::TextDisabled("%s", T("点 X 只会在预览里闪一下，导出带 open 变量"));
             float al = n->alpha;
-            if (ImGui::SliderFloat("背景不透明度##winalpha", &al, 0.05f, 1.0f, "%.2f")) {
+            if (ImGui::SliderFloat(T("背景不透明度##winalpha"), &al, 0.05f, 1.0f, "%.2f")) {
                 n->alpha = al;
                 TouchProject();
             }
-            ImGui::TextDisabled("窗口背景不透明度");
+            ImGui::TextDisabled("%s", T("窗口背景不透明度"));
             break;
         }
         default:
@@ -1549,7 +1554,7 @@ void Editor::DrawPropertyPanel() {
     ImGui::Separator();
     ImGui::TextColored(ImVec4(0.52f, 0.62f, 0.78f, 1.0f), "效果");
 
-    if (ImGui::Checkbox("置灰禁用（不可交互）", &n->disabled)) TouchProject();
+    if (ImGui::Checkbox(T("置灰禁用（不可交互）"), &n->disabled)) TouchProject();
 
     {
         std::string tb = n->tip.empty() ? "（无悬停提示）" : n->tip;
@@ -1558,7 +1563,7 @@ void Editor::DrawPropertyPanel() {
         if (tb.size() > 46) tb = tb.substr(0, 46) + " …";
         tb += "##tipbtn";
         if (ImGui::Button(tb.c_str(), ImVec2(-1, 0))) OpenInput(4, n);
-        ImGui::TextDisabled("鼠标/手指悬停时浮出的提示");
+        ImGui::TextDisabled("%s", T("鼠标/手指悬停时浮出的提示"));
     }
 
     if (n->type == NODE_LABEL_TEXT || n->type == NODE_INPUTTEXT_HINT || n->type == NODE_CODE) {
@@ -1575,7 +1580,7 @@ void Editor::DrawPropertyPanel() {
 
     ImGui::Spacing();
     ImGui::Separator();
-    if (ImGui::Button("添加常用中文标签")) ImGui::OpenPopup("quicklabel");
+    if (ImGui::Button(T("添加常用中文标签"))) ImGui::OpenPopup("quicklabel");
     if (ImGui::BeginPopup("quicklabel")) {
         const char* presets[] = {"开火", "自瞄", "透视", "速度", "跳跃",
                                  "距离", "启用", "关闭", "状态", "设置"};
@@ -1602,14 +1607,14 @@ void Editor::DrawStatusBar() {
     if (statusTime_ > 0.0f && !status_.empty()) {
         ImGui::TextColored(ImVec4(0.35f, 0.80f, 0.45f, 1.0f), "%s", status_.c_str());
     } else {
-        ImGui::TextDisabled("就绪 · %s", workDir_.c_str());
+        ImGui::TextDisabled(T("就绪 · %s"), workDir_.c_str());
     }
 
     int count = 0;
     for (size_t i = 0; i < roots_.size(); ++i) CountNodes(roots_[i], &count);
 
     ImGui::SameLine();
-    ImGui::TextDisabled("｜ %d 个控件", count);
+    ImGui::TextDisabled(T("｜ %d 个控件"), count);
 
     Node* sel = Selected();
     ImGui::SameLine();
@@ -1617,11 +1622,11 @@ void Editor::DrawStatusBar() {
         ImGui::TextColored(ImVec4(0.35f, 0.62f, 0.98f, 1.0f), "｜ 选中：%s",
                            sel->label.empty() ? NodeName(sel->type) : sel->label.c_str());
     } else {
-        ImGui::TextDisabled("｜ 未选中");
+        ImGui::TextDisabled("%s", T("｜ 未选中"));
     }
 
     ImGui::SameLine();
-    ImGui::TextDisabled("｜ 预览 %.0f%%", previewZoom_ * 100.0f);
+    ImGui::TextDisabled(T("｜ 预览 %.0f%%"), previewZoom_ * 100.0f);
 
     if (playMode_) {
         ImGui::SameLine();
@@ -1699,10 +1704,10 @@ void Editor::AddNode(int type) {
             break;
         case NODE_TABLE:
             n.cols = 2;
-            n.label = "表格";
+            n.label = T("表格");
             break;
         case NODE_TREE:
-            n.label = "树节点";
+            n.label = T("树节点");
             break;
         case NODE_PROGRESSBAR:
             n.varName = "progress_" + std::to_string(n.id);
@@ -1710,7 +1715,7 @@ void Editor::AddNode(int type) {
             n.width = 220.0f;
             break;
         case NODE_TEXTWRAP:
-            n.label = "这一段文字会自动换行，用来写说明、警告或者长句";
+            n.label = T("这一段文字会自动换行，用来写说明、警告或者长句");
             break;
         case NODE_INPUTFLOAT:
             n.varName = "amount_" + std::to_string(n.id);
@@ -1746,15 +1751,15 @@ void Editor::AddNode(int type) {
             n.height = 70.0f;
             break;
         case NODE_CHILD:
-            n.label = "子区域";
+            n.label = T("子区域");
             n.width = 280.0f;
             n.height = 160.0f;
             break;
         case NODE_GROUP:
-            n.label = "分组";
+            n.label = T("分组");
             break;
         case NODE_TEXT_DISABLED:
-            n.label = "这里是一段说明文字";
+            n.label = T("这里是一段说明文字");
             break;
         case NODE_LABEL_TEXT:
             n.label = T("标签");
@@ -1762,38 +1767,38 @@ void Editor::AddNode(int type) {
             break;
         case NODE_IMAGE:
         case NODE_IMAGE_BUTTON:
-            n.label = "图片";
+            n.label = T("图片");
             n.width = 160.0f;
             n.height = 110.0f;
             break;
         case NODE_ARROW_BUTTON:
-            n.label = "箭头";
+            n.label = T("箭头");
             break;
         case NODE_INVISIBLE_BTN:
-            n.label = "隐形按钮";
+            n.label = T("隐形按钮");
             n.width = 120.0f;
             n.height = 40.0f;
             break;
         case NODE_COLOR_BUTTON:
-            n.label = "颜色块";
+            n.label = T("颜色块");
             n.color = IM_COL32(76, 139, 245, 255);
             n.width = 44.0f;
             n.height = 44.0f;
             break;
         case NODE_CHECKBOX_FLAGS:
             n.varName = "flags_" + std::to_string(n.id);
-            n.label = "标志";
+            n.label = T("标志");
             n.aux = 0;
             break;
         case NODE_MENU_BAR:
-            n.label = "菜单栏";
+            n.label = T("菜单栏");
             break;
         case NODE_MENU:
-            n.label = "文件";
+            n.label = T("文件");
             break;
         case NODE_MENU_ITEM:
             n.varName = "menuPick_" + std::to_string(n.id);
-            n.label = "菜单项";
+            n.label = T("菜单项");
             break;
         case NODE_INPUTTEXT_ML:
             n.varName = "multiline_" + std::to_string(n.id);
@@ -1826,22 +1831,22 @@ void Editor::AddNode(int type) {
             n.sliderValue = 45.0f;
             break;
         case NODE_CODE:
-            n.label = "代码行";
+            n.label = T("代码行");
             n.extra = "// 在这里写任意 ImGui 调用";
             break;
         case NODE_DUMMY:
-            n.label = "占位块";
+            n.label = T("占位块");
             n.width = 120.0f;
             n.height = 40.0f;
             break;
         case NODE_TABBAR: {
-            n.label = "标签页";
+            n.label = T("标签页");
             // 默认给两个空标签页，省得加完还要自己造
             for (int i = 1; i <= 2; ++i) {
                 Node tab;
                 tab.id = nextId_++;
                 tab.type = NODE_INDENT;
-                tab.label = "页" + std::to_string(i);
+                tab.label = T("页") + std::to_string(i);
                 n.children.push_back(tab);
             }
             break;
@@ -1941,7 +1946,7 @@ void Editor::DuplicateSelected() {
     sib->insert(sib->begin() + idx + 1, copy);
     SelectNode(copy.id);
     TouchProject();
-    status_ = "已复制";
+    status_ = T("已复制");
     statusTime_ = 1.5f;
 }
 
@@ -1973,7 +1978,7 @@ void Editor::DeleteSelectedBatch() {
     selIds_.clear();
     selectedId_ = -1;
     TouchProject();
-    status_ = "已删除 " + std::to_string(n) + " 个控件";
+    status_ = T("已删除 ") + std::to_string(n) + " 个控件";
     statusTime_ = 1.8f;
 }
 
@@ -1999,7 +2004,7 @@ void Editor::DuplicateSelectedBatch() {
     selIds_ = made;
     selectedId_ = made.empty() ? -1 : made.back();
     TouchProject();
-    status_ = "已复制 " + std::to_string(made.size()) + " 个控件";
+    status_ = T("已复制 ") + std::to_string(made.size()) + " 个控件";
     statusTime_ = 1.8f;
 }
 
@@ -2029,7 +2034,7 @@ void Editor::DeleteSelected() {
     RemoveNode(roots_, id);
     selectedId_ = -1;
     TouchProject();
-    status_ = "已删除";
+    status_ = T("已删除");
     statusTime_ = 1.5f;
 }
 
@@ -2064,7 +2069,7 @@ void Editor::ExportToFile(int kind) {
 
     std::ofstream f(path.c_str(), std::ios::binary);
     if (!f.good()) {
-        status_ = "写入失败：" + path;
+        status_ = T("写入失败：") + path;
         statusTime_ = 3.0f;
         return;
     }
@@ -2124,7 +2129,7 @@ void Editor::ExportToFile(int kind) {
                         << "`，导出后需自行打包进 APK 的 assets 再加载。\n";
                 }
             }
-            status_ = "已导出 " + filename + "，素材 " + std::to_string(copied) + " 个";
+            status_ = T("已导出 ") + filename + "，素材 " + std::to_string(copied) + " 个";
             statusTime_ = 3.0f;
             exportPath_ = path;
             return;
@@ -2132,7 +2137,7 @@ void Editor::ExportToFile(int kind) {
     }
 
     exportPath_ = path;
-    status_ = "已导出 " + filename;
+    status_ = T("已导出 ") + filename;
     statusTime_ = 3.0f;
 }
 
@@ -2153,7 +2158,7 @@ void Editor::PushUndo() {
 
 void Editor::DoUndo() {
     if (undoStack_.empty()) {
-        status_ = "没有可撤销的操作";
+        status_ = T("没有可撤销的操作");
         statusTime_ = 1.5f;
         return;
     }
@@ -2187,13 +2192,13 @@ void Editor::DoUndo() {
     if (undoStack_.size() > 0 && nextId_ < 1) nextId_ = 1;
     bufOwner_ = -1;
     TouchProject();
-    status_ = "已撤销";
+    status_ = T("已撤销");
     statusTime_ = 1.5f;
 }
 
 void Editor::DoRedo() {
     if (redoStack_.empty()) {
-        status_ = "没有可重做的操作";
+        status_ = T("没有可重做的操作");
         statusTime_ = 1.5f;
         return;
     }
@@ -2226,7 +2231,7 @@ void Editor::DoRedo() {
     }
     bufOwner_ = -1;
     TouchProject();
-    status_ = "已重做";
+    status_ = T("已重做");
     statusTime_ = 1.5f;
 }
 
@@ -2283,7 +2288,7 @@ void Editor::DrawVirtualKeyboard() {
                             ImGuiCond_Always);
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                              ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings;
-    ImGui::Begin("输入文本##kb", nullptr, flags);
+    ImGui::Begin(T("输入文本##kb"), nullptr, flags);
 
     const char* tip = (kbTarget_ == 6) ? (nameEditWhat_ == 1 ? "编辑场景名" : "编辑变量名")
                     : (kbTarget_ == 0) ? "编辑标签"
@@ -2298,11 +2303,11 @@ void Editor::DrawVirtualKeyboard() {
     ImGui::TextWrapped("%s|", kbText_.c_str());
     ImGui::EndChild();
 
-    if (ImGui::Button("英文 / 符号")) kbHanTab_ = false;
+    if (ImGui::Button(T("英文 / 符号"))) kbHanTab_ = false;
     ImGui::SameLine();
-    if (ImGui::Button("汉字")) kbHanTab_ = true;
+    if (ImGui::Button(T("汉字"))) kbHanTab_ = true;
     ImGui::SameLine();
-    ImGui::TextDisabled("共 %d 字节", (int)kbText_.size());
+    ImGui::TextDisabled(T("共 %d 字节"), (int)kbText_.size());
 
     float availW = ImGui::GetContentRegionAvail().x;
     float bh = ImGui::GetTextLineHeight() * 1.8f;
@@ -2337,7 +2342,7 @@ void Editor::DrawVirtualKeyboard() {
                 ImGui::SameLine(0, gap);
                 if (ImGui::Button(kbShift_ ? "大写" : "小写", ImVec2(bw, bh))) kbShift_ = !kbShift_;
                 ImGui::SameLine(0, gap);
-                if (ImGui::Button("退格", ImVec2(bw * 1.5f, bh))) backspace();
+                if (ImGui::Button(T("退格"), ImVec2(bw * 1.5f, bh))) backspace();
             }
         }
         const char* sym = "-_./:;?!@#*";
@@ -2350,7 +2355,7 @@ void Editor::DrawVirtualKeyboard() {
             if (i + 1 < scnt) ImGui::SameLine(0, gap);
         }
         ImGui::SameLine(0, gap);
-        if (ImGui::Button("空格", ImVec2(bw * 3.0f + gap * 2.0f, bh))) put(" ");
+        if (ImGui::Button(T("空格"), ImVec2(bw * 3.0f + gap * 2.0f, bh))) put(" ");
     } else {
         float pw = (availW - 5.0f * 6.0f) / 6.0f;
         for (int i = 0; i < kHanPageCount; ++i) {
@@ -2427,7 +2432,7 @@ void Editor::DrawVirtualKeyboard() {
             }
             bufOwner_ = -1;
             TouchProject();
-            status_ = "文本已更新";
+            status_ = T("文本已更新");
             statusTime_ = 1.5f;
         }
         }
@@ -2575,114 +2580,17 @@ static void DrawTextWithCaret(const std::string& text, int caret, float budget) 
     }
 }
 
-// 进入代码输入：和改组件名同一条通路（透明代理 + 顶部输入条），只是代理切多行
-void Editor::OpenCodeInput() {
-    if (!JavaInputAvailable()) {
-        status_ = "这台设备没有 Java 输入壳，没法用系统输入法";
-        statusTime_ = 2.4f;
-        return;
-    }
-    kbOpen_ = false;
-    sysTarget_ = 7;
-    sysNodeId_ = -1;
-    sysBackup_ = codeText_;
-    sysLastLive_ = codeText_;
-    sysCaret_ = (int)codeText_.size();
-    JavaCodeOpen(codeText_.c_str());
-    status_ = "代码输入中：回车换行，顶栏点「完成」收工";
-    statusTime_ = 2.0f;
-}
-
-// 代码输入条：键盘只会盖住下半屏，所以整条贴在顶部，直接把实时文本画出来。
-// 注意：贴在 Java 侧编辑框里的字，native 这一层不一定看得到（窗口 surface 会被
-// ImGui 每帧重绘盖住），所以文字必须由我们自己画，才稳定可见。
-void Editor::DrawCodeInputBar() {
-    ImGuiIO& io = ImGui::GetIO();
-    std::string live = JavaInputLive();
-    codeText_ = live;
-
-    float w = io.DisplaySize.x * 0.96f;
-    if (w > 1600.0f) w = 1600.0f;
-    if (w < 320.0f) w = 320.0f;
-    float h = io.DisplaySize.y * 0.34f;
-    if (h < 160.0f) h = 160.0f;
-
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, 6.0f), ImGuiCond_Always,
-                            ImVec2(0.5f, 0.0f));
-    ImGui::SetNextWindowSize(ImVec2(w, h));
-    ImGui::SetNextWindowBgAlpha(0.98f);
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
-                             ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoFocusOnAppearing |
-                             ImGuiWindowFlags_NoNav;
-    if (!ImGui::Begin("##codeinputbar", nullptr, flags)) {
-        ImGui::End();
-        return;
-    }
-
-    // 第一行：状态 + 完成 / 取消（按钮贴右，拇指够得到）
-    ImGui::TextColored(ImVec4(0.42f, 0.80f, 1.0f, 1.0f), "正在输入 C++ 代码");
-    ImGui::SameLine(0, 12);
-    int lineCount = (int)std::count(live.begin(), live.end(), '\n') + 1;
-    ImGui::TextDisabled("%d 行 · %d 字节 · 回车换行", lineCount, (int)live.size());
-
-    float btnW = 88.0f;
-    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - btnW * 2.0f - 8.0f);
-    if (ImGui::Button(T("完成"), ImVec2(btnW, 0))) {
-        sysTarget_ = -1;
-        JavaCodeEnd();
-        JavaInputClose(false);
-        codeTouched_ = true;
-        status_ = "代码已收回：" + std::to_string((int)codeText_.size()) + " 字节";
-        statusTime_ = 2.0f;
-        ImGui::End();
-        return;
-    }
-    ImGui::SameLine(0, 6);
-    if (ImGui::Button(T("取消"), ImVec2(btnW, 0))) {
-        codeText_ = sysBackup_;
-        sysTarget_ = -1;
-        JavaCodeEnd();
-        JavaInputClose(false);
-        status_ = "已取消本次代码编辑";
-        statusTime_ = 1.6f;
-        ImGui::End();
-        return;
-    }
-
-    // 第二行：实时文本（只读绘制，光标位置靠末尾竖线提示，自动滚到最后一行）
-    float ch = ImGui::GetContentRegionAvail().y;
-    if (ch < 60.0f) ch = 60.0f;
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.055f, 0.070f, 0.090f, 1.0f));
-    ImGui::BeginChild("##codepreview", ImVec2(-1, ch), true,
-                      ImGuiWindowFlags_HorizontalScrollbar);
-    ImGui::TextUnformatted(live.empty() ? "（空）" : live.c_str());
-    if (!live.empty()) {
-        bool head = (((int)(ImGui::GetTime() * 2.2f)) & 1) == 0;
-        if (head) {
-            ImVec2 p = ImGui::GetItemRectMax();
-            ImGui::GetWindowDrawList()->AddRectFilled(
-                ImVec2(p.x + 1.0f, p.y - ImGui::GetTextLineHeight()),
-                ImVec2(p.x + 3.0f, p.y),
-                ImGui::GetColorU32(ImVec4(0.42f, 0.80f, 1.0f, 1.0f)));
-        }
-        if (ImGui::GetScrollMaxY() > 0.0f) ImGui::SetScrollY(ImGui::GetScrollMaxY());
-    }
-    ImGui::EndChild();
-    ImGui::PopStyleColor();
-
-    ImGui::End();
-}
-
 // ======================= 系统输入法（Java EditText 代理）=======================
 
 // 统一入口：系统键盘可用就用系统键盘（能打任意中文），否则用内置键盘
 void Editor::OpenInput(int target, Node* n) {
-    if (target != 3 && target != 6 && !n) return;
+    // 3=组件库搜索、6=变量改名、9=层级树搜索：这几个不挂节点
+    if (target != 3 && target != 6 && target != 9 && !n) return;
 
     if (kbMode_ == 0 && JavaInputAvailable()) {
-        if (target != 3) PushUndo();      // 记录编辑前状态，取消时撤销这一步即可
+        if (target != 3 && target != 9) PushUndo();   // 搜索词不进撤销栈
         sysTarget_ = target;
-        sysNodeId_ = (target == 3 || target == 6) ? -1 : n->id;
+        sysNodeId_ = (target == 3 || target == 6 || target == 9) ? -1 : n->id;
         if (target == 6) {
             if (nameEditWhat_ == 1)
                 sysBackup_ = (varEditIdx_ >= 0 && varEditIdx_ < (int)scenes_.size())
@@ -2706,9 +2614,9 @@ void Editor::OpenInput(int target, Node* n) {
         kbOpen_ = false;                  // 两个键盘不能同时开
         // 变量名走「关联想」模式，其余走联想 + 纠错
         JavaInputOpen(sysBackup_.c_str(), target == 1);
-        status_ = (target == 3) ? "输入筛选词"
-                : (target == 6) ? "输入变量名（字母数字下划线）"
-                                : "已唤起系统键盘";
+        status_ = (target == 3) ? T("输入筛选词")
+                : (target == 6) ? T("输入变量名（字母数字下划线）")
+                                : T("已唤起系统键盘");
         statusTime_ = 1.2f;
         return;
     }
@@ -2735,21 +2643,6 @@ void Editor::SyncSystemInput() {
 
     if (sysTarget_ < 0) return;
 
-    // 代码输入：实时把代理里的文本抓回来，面板跟着走
-    if (sysTarget_ == 7) {
-        std::string live7 = JavaInputLive();
-        codeText_ = live7;
-        codeTouched_ = true;
-        if (JavaInputTakeCommit()) {
-            sysTarget_ = -1;
-            JavaCodeEnd();
-            JavaInputClose(false);
-            status_ = "代码已收回：" + std::to_string((int)codeText_.size()) + " 字节";
-            statusTime_ = 2.0f;
-        }
-        return;
-    }
-
     // 层级树搜索
     if (sysTarget_ == 9) {
         std::string live9 = JavaInputLive();
@@ -2757,7 +2650,7 @@ void Editor::SyncSystemInput() {
         if (JavaInputTakeCommit()) {
             sysTarget_ = -1;
             JavaInputClose(false);
-            status_ = treeFilter_.empty() ? "搜索已清空" : ("搜索：" + treeFilter_);
+            status_ = treeFilter_.empty() ? T("搜索已清空") : (std::string(T("搜索：")) + treeFilter_);
             statusTime_ = 1.5f;
         }
         return;
@@ -2771,7 +2664,7 @@ void Editor::SyncSystemInput() {
         if (JavaInputTakeCommit()) {
             sysTarget_ = -1;
             JavaInputClose(false);
-            status_ = "筛选：" + paletteFilter_;
+            status_ = T("筛选：") + paletteFilter_;
             statusTime_ = 1.5f;
         }
         return;
@@ -2803,7 +2696,7 @@ void Editor::SyncSystemInput() {
             sysTarget_ = -1;
             JavaInputClose(false);
             TouchProject();
-            status_ = "变量名已更新";
+            status_ = T("变量名已更新");
             statusTime_ = 1.5f;
         }
         return;
@@ -2845,7 +2738,7 @@ void Editor::SyncSystemInput() {
         bufOwner_ = -1;
         TouchProject();
         JavaInputClose(false);
-        status_ = "文本已更新";
+        status_ = T("文本已更新");
         statusTime_ = 1.5f;
     }
 }
@@ -2854,18 +2747,17 @@ void Editor::SyncSystemInput() {
 // 键盘会遮住下半屏，所以必须贴在顶部，不能跟着属性面板走。
 void Editor::DrawSystemInputBar() {
     if (sysTarget_ < 0) return;
-    if (sysTarget_ == 7) { DrawCodeInputBar(); return; }
 
     ImGuiIO& io = ImGui::GetIO();
-    const char* what = (sysTarget_ == 6) ? (nameEditWhat_ == 1 ? "场景名" : T("变量名"))
+    const char* what = (sysTarget_ == 6) ? (nameEditWhat_ == 1 ? T("场景名") : T("变量名"))
                      : (sysTarget_ == 0) ? T("标签")
                      : (sysTarget_ == 1) ? T("变量名")
-                     : (sysTarget_ == 2) ? "选项"
-                     : (sysTarget_ == 4) ? "悬停提示"
-                     : (sysTarget_ == 5) ? "附加文本"
-                     : (sysTarget_ == 8) ? "动作目标"
-                     : (sysTarget_ == 9) ? "节点搜索"
-                     : "筛选词";
+                     : (sysTarget_ == 2) ? T("选项")
+                     : (sysTarget_ == 4) ? T("悬停提示")
+                     : (sysTarget_ == 5) ? T("附加文本")
+                     : (sysTarget_ == 8) ? T("动作目标")
+                     : (sysTarget_ == 9) ? T("节点搜索")
+                     : T("筛选词");
 
     std::string live = JavaInputLive();
     int caret = U8Snap(live, sysCaret_);
@@ -2894,7 +2786,7 @@ void Editor::DrawSystemInputBar() {
     // 第一行：在改哪个字段 + 光标位置
     ImGui::TextColored(ImVec4(0.42f, 0.80f, 1.0f, 1.0f), "正在编辑 · %s", what);
     ImGui::SameLine(0, 16);
-    ImGui::TextDisabled("光标 %d / %d 字 · 点文本框可定位", charsBefore, charsAll);
+    ImGui::TextDisabled(T("光标 %d / %d 字 · 点文本框可定位"), charsBefore, charsAll);
 
     // 第二行：真实文本 + 光标（点这儿就能把光标挪过去）
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.055f, 0.070f, 0.090f, 1.0f));
@@ -2917,18 +2809,18 @@ void Editor::DrawSystemInputBar() {
     ImGui::SameLine(0, 6);
     if (ImGui::Button("›", ImVec2(58, 0))) sysCaret_ = U8Next(live, caret);
     ImGui::SameLine(0, 6);
-    if (ImGui::Button("删", ImVec2(58, 0))) {
+    if (ImGui::Button(T("删"), ImVec2(58, 0))) {
         int p = U8Prev(live, caret);
         if (p < caret) JavaInputSetText((live.substr(0, p) + live.substr(caret)).c_str());
     }
     ImGui::SameLine(0, 6);
-    if (ImGui::Button("全选", ImVec2(70, 0))) sysCaret_ = (int)live.size();
+    if (ImGui::Button(T("全选"), ImVec2(70, 0))) sysCaret_ = (int)live.size();
     ImGui::SameLine(0, 14);
 
-    if (ImGui::Button("粘贴", ImVec2(72, 0))) {
+    if (ImGui::Button(T("粘贴"), ImVec2(72, 0))) {
         std::string cliptext = JavaInputPaste();
         if (cliptext.empty()) {
-            status_ = "剪贴板里没有文本";
+            status_ = T("剪贴板里没有文本");
         } else {
             int c = U8Snap(live, sysCaret_);
             std::string merged = live.substr(0, c) + cliptext + live.substr(c);   // 插在光标处，不是往后接
@@ -2943,14 +2835,14 @@ void Editor::DrawSystemInputBar() {
                 merged = v;
             }
             JavaInputSetText(merged.c_str());
-            status_ = "已粘贴到光标处";
+            status_ = T("已粘贴到光标处");
         }
         statusTime_ = 1.5f;
     }
     ImGui::SameLine(0, 6);
     if (ImGui::Button(T("复制"), ImVec2(72, 0))) {
         JavaInputCopy(live.c_str());
-        status_ = "已复制到剪贴板";
+        status_ = T("已复制到剪贴板");
         statusTime_ = 1.5f;
     }
 
@@ -2962,9 +2854,9 @@ void Editor::DrawSystemInputBar() {
         if (!wasSearch) {
             bufOwner_ = -1;
             TouchProject();
-            status_ = "文本已更新";
+            status_ = T("文本已更新");
         } else {
-            status_ = "筛选：" + paletteFilter_;
+            status_ = T("筛选：") + paletteFilter_;
         }
         statusTime_ = 1.5f;
     }
@@ -2975,10 +2867,10 @@ void Editor::DrawSystemInputBar() {
         JavaInputClose(false);
         if (wasSearch) {
             paletteFilter_ = sysBackup_;    // 搜索不入栈，直接还原
-            status_ = "已取消";
+            status_ = T("已取消");
         } else {
             DoUndo();                       // 回到编辑前（OpenInput 时压过一次栈）
-            status_ = "已取消编辑";
+            status_ = T("已取消编辑");
         }
         statusTime_ = 1.5f;
     }
@@ -3095,14 +2987,14 @@ void Editor::DrawFontPopup() {
     float h = io.DisplaySize.y * 0.66f;
     ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Appearing);
 
-    if (!ImGui::Begin("字体与字形", &showFont_, ImGuiWindowFlags_NoSavedSettings)) {
+    if (!ImGui::Begin(T("字体与字形"), &showFont_, ImGuiWindowFlags_NoSavedSettings)) {
         ImGui::End();
         return;
     }
 
-    ImGui::TextWrapped("中文变成「?」或黑方块，只有一种原因：字形图集里没烘进这个字。"
+    ImGui::TextWrapped("%s", T("中文变成「?」或黑方块，只有一种原因：字形图集里没烘进这个字。"
                        "ImGui 1.91 不能运行时补字形，所以这里把项目里出现的字全部预先烘进去，"
-                       "换字体也只是换一个字形来源。");
+                       "换字体也只是换一个字形来源。"));
     ImGui::Spacing();
     ImGui::Separator();
 
@@ -3115,7 +3007,7 @@ void Editor::DrawFontPopup() {
     if (miss > 0) {
         ImGui::TextColored(ImVec4(1.0f, 0.60f, 0.35f, 1.0f), "还有 %d 个字形没烘：", miss);
         ImGui::TextWrapped("%s", FontMissingSample(wanted, 30).c_str());
-        ImGui::TextDisabled("改完文字会自动重建一次；也可以点下面的「立刻重建」");
+        ImGui::TextDisabled("%s", T("改完文字会自动重建一次；也可以点下面的「立刻重建」"));
     } else {
         ImGui::TextColored(ImVec4(0.45f, 0.86f, 0.50f, 1.0f), "画布里的字已全部覆盖");
     }
@@ -3124,32 +3016,32 @@ void Editor::DrawFontPopup() {
     ImGui::Separator();
     ImGui::Spacing();
 
-    if (ImGui::Button("选择本地字体…", ImVec2(210, 0))) {
+    if (ImGui::Button(T("选择本地字体…"), ImVec2(210, 0))) {
         OpenFontPicker();
-        status_ = "已打开文件选择器";
+        status_ = T("已打开文件选择器");
         statusTime_ = 2.0f;
     }
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("从手机里挑一个 .ttf / .otf / .ttc，优先用它来烘字形");
+        ImGui::SetTooltip("%s", T("从手机里挑一个 .ttf / .otf / .ttc，优先用它来烘字形"));
     ImGui::SameLine();
-    if (ImGui::Button("用系统字体", ImVec2(150, 0))) {
+    if (ImGui::Button(T("用系统字体"), ImVec2(150, 0))) {
         ClearCustomFont();
-        status_ = "已回到系统字体";
+        status_ = T("已回到系统字体");
         statusTime_ = 2.0f;
     }
     ImGui::SameLine();
-    if (ImGui::Button("立刻重建", ImVec2(140, 0))) {
+    if (ImGui::Button(T("立刻重建"), ImVec2(140, 0))) {
         RequestFontRebuild();
-        status_ = "正在重建字形…";
+        status_ = T("正在重建字形…");
         statusTime_ = 2.0f;
     }
 
     ImGui::Spacing();
-    ImGui::TextDisabled("说明");
-    ImGui::BulletText("重建会在启动后的一次操作里卡 0.3~1 秒，属于一次性代价");
-    ImGui::BulletText("选字体只换「字形来源」，缺字仍会自动补烘");
-    ImGui::BulletText("表情符号（U+1F600 一带）烘不出来，ImGui 用的是 16 位码点");
-    ImGui::BulletText("自选字体会记在工程目录的 fontpath.txt，下次启动自动加载");
+    ImGui::TextDisabled("%s", T("说明"));
+    ImGui::BulletText("%s", T("重建会在启动后的一次操作里卡 0.3~1 秒，属于一次性代价"));
+    ImGui::BulletText("%s", T("选字体只换「字形来源」，缺字仍会自动补烘"));
+    ImGui::BulletText("%s", T("表情符号（U+1F600 一带）烘不出来，ImGui 用的是 16 位码点"));
+    ImGui::BulletText("%s", T("自选字体会记在工程目录的 fontpath.txt，下次启动自动加载"));
 
     ImGui::End();
 }
@@ -3163,7 +3055,7 @@ void Editor::DrawStylePopup() {
                              ImGuiCond_Appearing);
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
                             ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (!ImGui::Begin("样式 · 只影响预览与导出", &showStyle_, ImGuiWindowFlags_NoCollapse)) {
+    if (!ImGui::Begin(T("样式 · 只影响预览与导出"), &showStyle_, ImGuiWindowFlags_NoCollapse)) {
         ImGui::End();
         return;
     }
@@ -3201,10 +3093,10 @@ void Editor::DrawStylePopup() {
             themes_[i] = style_;
             themeSet_[i] = true;
             SaveThemes();
-            status_ = "已存入样式槽 " + std::to_string(i + 1);
+            status_ = T("已存入样式槽 ") + std::to_string(i + 1);
             statusTime_ = 1.6f;
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("把当前样式存进这个槽");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", T("把当前样式存进这个槽"));
         ImGui::PopID();
     }
 
@@ -3247,7 +3139,7 @@ void Editor::DrawStylePopup() {
 
     ImGui::Separator();
     if (ImGui::Button(T("恢复默认（深色）"), ImVec2(-1, 0))) ApplyThemePreset(0);
-    ImGui::TextDisabled("导出的 C++ 里会带上这些值（只初始化一次）");
+    ImGui::TextDisabled("%s", T("导出的 C++ 里会带上这些值（只初始化一次）"));
 
     ImGui::End();
 }
@@ -3472,14 +3364,14 @@ static int ParseImportedCode(const std::string& code, std::vector<Node>* out, in
         } else if (Has(l, "ImGui::Combo(")) {
             Node* n = add(NODE_COMBO);
             n->comboItems = "选项1,选项2,选项3";
-        } else if (Has(l, "ImGui::RadioButton(")) {
+        } else if (Has(l, "ImGui::RadioButton(T(")) {
             // 同一个变量的连续 RadioButton 合并成一组
             bool merged = false;
             if (!cur->empty()) {
                 Node& last = cur->back();
                 if (last.type == NODE_RADIO && last.comboItems.size() > 0 && !last.varName.empty() &&
                     last.varName == var) {
-                    last.comboItems += "," + label;
+                    last.comboItems += ")," + label;
                     merged = true;
                 }
             }
@@ -3542,26 +3434,26 @@ void Editor::DrawImportPopup() {
                              ImGuiCond_Appearing);
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
                             ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (!ImGui::Begin("导入 C++ 代码", &showImport_, ImGuiWindowFlags_NoCollapse)) {
+    if (!ImGui::Begin(T("导入 C++ 代码"), &showImport_, ImGuiWindowFlags_NoCollapse)) {
         ImGui::End();
         return;
     }
 
-    ImGui::TextWrapped("把现成的菜单代码复制到剪贴板，点下面按钮读进来，再解析成节点树。"
-                       "认得的是标准写法，认不出的行直接跳过。");
+    ImGui::TextWrapped("%s", T("把现成的菜单代码复制到剪贴板，点下面按钮读进来，再解析成节点树。"
+                       "认得的是标准写法，认不出的行直接跳过。"));
     ImGui::Spacing();
 
-    if (ImGui::Button("从剪贴板读取代码", ImVec2(-1, 0))) {
+    if (ImGui::Button(T("从剪贴板读取代码"), ImVec2(-1, 0))) {
         importText_ = JavaInputPaste();
         status_ = importText_.empty() ? "剪贴板是空的" : "已读取代码，可以点解析";
         statusTime_ = 2.0f;
     }
-    ImGui::TextDisabled("文本：Text / TextWrapped / TextDisabled / TextColored / LabelText / BulletText");
-    ImGui::TextDisabled("按钮：Button / Checkbox / CheckboxFlags / Selectable / MenuItem");
-    ImGui::TextDisabled("数值：Slider(Float/Int/2/3/4/Angle) · Drag(Float/Int/2/3/4) · Input(Int/Float/2/3/4)");
-    ImGui::TextDisabled("输入：InputText / Multiline / WithHint · Combo · ListBox · RadioButton");
-    ImGui::TextDisabled("容器：Begin/End · MenuBar/Menu · Table · TabBar · Tree · Child · Group · Indent");
-    ImGui::TextDisabled("其余：ProgressBar · PlotLines · ColorEdit3/4 · CollapsingHeader · Dummy · NewLine");
+    ImGui::TextDisabled("%s", T("文本：Text / TextWrapped / TextDisabled / TextColored / LabelText / BulletText"));
+    ImGui::TextDisabled("%s", T("按钮：Button / Checkbox / CheckboxFlags / Selectable / MenuItem"));
+    ImGui::TextDisabled("%s", T("数值：Slider(Float/Int/2/3/4/Angle) · Drag(Float/Int/2/3/4) · Input(Int/Float/2/3/4)"));
+    ImGui::TextDisabled("%s", T("输入：InputText / Multiline / WithHint · Combo · ListBox · RadioButton"));
+    ImGui::TextDisabled("%s", T("容器：Begin/End · MenuBar/Menu · Table · TabBar · Tree · Child · Group · Indent"));
+    ImGui::TextDisabled("%s", T("其余：ProgressBar · PlotLines · ColorEdit3/4 · CollapsingHeader · Dummy · NewLine"));
 
     float codeH = ImGui::GetContentRegionAvail().y - 90.0f;
     if (codeH < 60.0f) codeH = 60.0f;
@@ -3570,12 +3462,12 @@ void Editor::DrawImportPopup() {
                               ImGuiInputTextFlags_ReadOnly);
 
     ImGui::BeginDisabled(importText_.empty());
-    if (ImGui::Button("解析并替换画布", ImVec2(-1, 0))) {
+    if (ImGui::Button(T("解析并替换画布"), ImVec2(-1, 0))) {
         int nid = 1;
         std::vector<Node> parsed;
         int made = ParseImportedCode(importText_, &parsed, &nid);
         if (made == 0 || parsed.empty()) {
-            status_ = "没解析出控件，检查一下代码写法";
+            status_ = T("没解析出控件，检查一下代码写法");
             statusTime_ = 3.0f;
         } else {
             PushUndo();
@@ -3584,7 +3476,7 @@ void Editor::DrawImportPopup() {
             selectedId_ = -1;
             showImport_ = false;
             TouchProject();
-            status_ = "已导入 " + std::to_string(made) + " 个节点";
+            status_ = T("已导入 ") + std::to_string(made) + " 个节点";
             statusTime_ = 3.0f;
         }
     }
@@ -3623,7 +3515,7 @@ void Editor::RestoreSnapshot(int idx) {
     selIds_.clear();
     bufOwner_ = -1;
     TouchProject();
-    status_ = "已回到第 " + std::to_string(idx + 1) + " 步";
+    status_ = T("已回到第 ") + std::to_string(idx + 1) + " 步";
     statusTime_ = 2.0f;
 }
 
@@ -3632,14 +3524,14 @@ void Editor::DrawHistoryPanel() {
     ImGuiIO& io = ImGui::GetIO();
     ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x * 0.42f, io.DisplaySize.y * 0.72f),
                              ImGuiCond_Appearing);
-    if (!ImGui::Begin("历史记录", &showHistory_, ImGuiWindowFlags_NoCollapse)) {
+    if (!ImGui::Begin(T("历史记录"), &showHistory_, ImGuiWindowFlags_NoCollapse)) {
         ImGui::End();
         return;
     }
-    ImGui::TextDisabled("最多保留 60 步；最近 12 步会随工程一起存盘");
+    ImGui::TextDisabled("%s", T("最多保留 60 步；最近 12 步会随工程一起存盘"));
     ImGui::Separator();
     if (undoStack_.empty()) {
-        ImGui::TextDisabled("还没有可回退的操作");
+        ImGui::TextDisabled("%s", T("还没有可回退的操作"));
     }
     // 从新到旧列出来
     for (int i = (int)undoStack_.size() - 1; i >= 0; --i) {
@@ -3665,7 +3557,7 @@ void Editor::ExportBuildFiles() {
     std::string cmake = dir + "/CMakeLists.txt";
     std::ofstream f(cmake.c_str(), std::ios::binary);
     if (!f.good()) {
-        status_ = "写入失败：" + cmake;
+        status_ = T("写入失败：") + cmake;
         statusTime_ = 3.0f;
         return;
     }
@@ -3702,108 +3594,8 @@ void Editor::ExportBuildFiles() {
              "这份骨架只保证依赖和入口齐全，不替你做资源加载与平台适配。\n";
         r.close();
     }
-    status_ = "已生成 CMakeLists.txt 与 README_BUILD.md：" + dir;
+    status_ = T("已生成 CMakeLists.txt 与 README_BUILD.md：") + dir;
     statusTime_ = 3.0f;
-}
-
-void Editor::DrawCodePanel() {
-    if (!showCode_) return;
-
-    // 输入中由顶栏接管（顶栏在视线内、键盘盖不到），这里先不画，免得两块窗口打架
-    if (sysTarget_ == 7) return;
-
-    ImGuiIO& io = ImGui::GetIO();
-    ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x * 0.54f, io.DisplaySize.y * 0.86f),
-                             ImGuiCond_Appearing);
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.52f, io.DisplaySize.y * 0.52f),
-                            ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (!ImGui::Begin("C++ 代码（实时）", &showCode_, ImGuiWindowFlags_NoCollapse)) {
-        ImGui::End();
-        return;
-    }
-
-    // 跟随：没被手改过就每帧按当前界面重新生成，改控件立即能看到代码变化
-    if (codeFollow_ && !codeTouched_)
-        codeText_ = codegen::Snippet(roots_, &style_, &vars_);
-
-    const float bw = 0.0f;   // 0 = 按文字自适应
-    (void)bw;
-
-    if (ImGui::Button(T("刷新"), ImVec2(0, 0))) {
-        codeText_ = codegen::Snippet(roots_, &style_, &vars_);
-        codeTouched_ = false;
-        status_ = "已按当前界面重新生成";
-        statusTime_ = 1.6f;
-    }
-    ImGui::SameLine();
-    std::string sysEditLabel = std::string(T("编辑")) + "（系统输入法）";
-    ImGui::BeginDisabled(sysTarget_ == 7);
-    if (ImGui::Button(sysEditLabel.c_str(), ImVec2(0, 0))) OpenCodeInput();
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered() && sysTarget_ == 7)
-        ImGui::SetTooltip("正在输入中：顶栏点「完成」再继续");
-    ImGui::SameLine();
-    if (ImGui::Button(T("复制"), ImVec2(0, 0))) {
-        JavaInputCopy(codeText_.c_str());
-        status_ = "代码已复制";
-        statusTime_ = 1.6f;
-    }
-    ImGui::SameLine();
-    ImGui::Checkbox(T("跟随界面"), &codeFollow_);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("打开时界面一改代码就跟着重生成；手动改过代码会自动停在这一版");
-
-    ImGui::Spacing();
-
-    // 应用：把代码解析回节点树；试玩则同时进试玩模式
-    auto applyToCanvas = [this](bool play) {
-        if (codeText_.empty()) {
-            status_ = "代码是空的";
-            statusTime_ = 2.0f;
-            return;
-        }
-        int nid = 1;
-        std::vector<Node> parsed;
-        int made = ParseImportedCode(codeText_, &parsed, &nid);
-        if (made == 0 || parsed.empty()) {
-            status_ = "没解析出控件：这段代码不是本编辑器认得的写法";
-            statusTime_ = 3.0f;
-            return;
-        }
-        PushUndo();
-        roots_ = parsed;
-        nextId_ = nid;
-        selectedId_ = -1;
-        selIds_.clear();
-        if (play) playMode_ = true;
-        TouchProject();
-        status_ = play ? ("已应用 " + std::to_string(made) + " 个节点，进入试玩")
-                       : ("已应用 " + std::to_string(made) + " 个节点");
-        statusTime_ = 3.0f;
-    };
-
-    if (ImGui::Button(T("应用到画布"), ImVec2(160, 0))) applyToCanvas(false);
-    ImGui::SameLine();
-    {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.76f, 0.45f, 0.10f, 1.0f));
-        if (ImGui::Button(T("应用并试玩"), ImVec2(160, 0))) applyToCanvas(true);
-        ImGui::PopStyleColor();
-    }
-
-    char lines[64];
-    std::snprintf(lines, sizeof(lines), "%d 行 / %d 字节", (int)std::count(codeText_.begin(), codeText_.end(), '\n') + 1,
-                  (int)codeText_.size());
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", lines);
-
-    ImGui::Spacing();
-    float h = ImGui::GetContentRegionAvail().y;
-    if (h < 80.0f) h = 80.0f;
-    ImGui::InputTextMultiline("##codesrc", const_cast<char*>(codeText_.c_str()),
-                              codeText_.size() + 1, ImVec2(-1, h),
-                              ImGuiInputTextFlags_ReadOnly);
-
-    ImGui::End();
 }
 
 void Editor::DrawVarsPopup() {
@@ -3830,11 +3622,11 @@ void Editor::DrawVarsPopup() {
     ImGui::SameLine();
     if (ImGui::Button("＋ text", ImVec2(bw, 0))) NewVar(VARD_TEXT);
 
-    ImGui::TextDisabled("绑定了变量的控件，导出时用变量名 + 这里的初值；多个控件可共用一个变量");
+    ImGui::TextDisabled("%s", T("绑定了变量的控件，导出时用变量名 + 这里的初值；多个控件可共用一个变量"));
     ImGui::Separator();
 
     if (vars_.empty()) {
-        ImGui::TextDisabled("还没有变量。点上面按钮加一个，或者到属性面板里「新建变量并绑定」");
+        ImGui::TextDisabled("%s", T("还没有变量。点上面按钮加一个，或者到属性面板里「新建变量并绑定」"));
     }
 
     int delIdx = -1;
@@ -3896,7 +3688,7 @@ void Editor::DrawVarsPopup() {
         // 绑定清理交给 EnsureBoundVars：名字不存在的一律摘掉
         EnsureBoundVars();
         TouchProject();
-        status_ = "已删除变量 " + gone;
+        status_ = T("已删除变量 ") + gone;
         statusTime_ = 1.8f;
     }
 
@@ -3968,7 +3760,7 @@ void Editor::DrawVarMonitor() {
         ImGui::End();
         return;
     }
-    if (vars_.empty()) ImGui::TextDisabled("没有变量");
+    if (vars_.empty()) ImGui::TextDisabled("%s", T("没有变量"));
     for (size_t i = 0; i < vars_.size(); ++i) {
         Node* bn = FindBoundNode(roots_, vars_[i].name);
         std::string val = bn ? NodeValueText(*bn) : std::string("未绑定");
@@ -3980,7 +3772,7 @@ void Editor::DrawVarMonitor() {
         else ImGui::TextDisabled("%s", val.c_str());
     }
     ImGui::Separator();
-    ImGui::TextDisabled("试玩时操作控件，值会跟着变");
+    ImGui::TextDisabled("%s", T("试玩时操作控件，值会跟着变"));
     ImGui::End();
 }
 
@@ -3994,11 +3786,11 @@ void Editor::DrawTreePanel() {
         ImGui::SameLine(0, 4);
         if (ImGui::SmallButton("×")) { treeFilter_.clear(); }
     }
-    ImGui::TextDisabled("层级 · 点一行即选中，容器点三角展开");
+    ImGui::TextDisabled("%s", T("层级 · 点一行即选中，容器点三角展开"));
     ImGui::Separator();
 
     if (roots_.empty()) {
-        ImGui::TextDisabled("场景为空，先去「组件」加一个");
+        ImGui::TextDisabled("%s", T("场景为空，先去「组件」加一个"));
         return;
     }
 
@@ -4066,36 +3858,36 @@ void Editor::DrawTreePanel() {
         if (cur) ImGui::TextColored(ImVec4(0.45f, 0.80f, 0.60f, 1.0f), "选中 #%d %s", cur->id,
                                     NodeName(cur->type));
     } else {
-        ImGui::TextDisabled("未选中");
+        ImGui::TextDisabled("%s", T("未选中"));
     }
 
     if (selectedId_ >= 0) {
-        ImGui::TextDisabled("同层顺序（拖动画布的替代方案）");
+        ImGui::TextDisabled("%s", T("同层顺序（拖动画布的替代方案）"));
         float half3 = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-        if (ImGui::Button("上移", ImVec2(half3, 0))) {
+        if (ImGui::Button(T("上移"), ImVec2(half3, 0))) {
             int id = selectedId_;
             PushUndo();
             if (!MoveNodeWithinSiblings(roots_, id, -1)) {
                 DoUndo();
-                status_ = "已经在最上面了";
+                status_ = T("已经在最上面了");
                 statusTime_ = 1.6f;
             } else {
                 TouchProject();
-                status_ = "已上移";
+                status_ = T("已上移");
                 statusTime_ = 1.2f;
             }
         }
         ImGui::SameLine();
-        if (ImGui::Button("下移", ImVec2(half3, 0))) {
+        if (ImGui::Button(T("下移"), ImVec2(half3, 0))) {
             int id = selectedId_;
             PushUndo();
             if (!MoveNodeWithinSiblings(roots_, id, 1)) {
                 DoUndo();
-                status_ = "已经在最下面了";
+                status_ = T("已经在最下面了");
                 statusTime_ = 1.6f;
             } else {
                 TouchProject();
-                status_ = "已下移";
+                status_ = T("已下移");
                 statusTime_ = 1.2f;
             }
         }
@@ -4119,7 +3911,7 @@ void Editor::DrawScenePopup() {
 
     if (!s_scenePopPrev) SyncScene();   // 只在打开时同步一次，别每帧拷整棵树
     s_scenePopPrev = true;
-    ImGui::TextDisabled("当前工程共 %d 个场景，导出的是当前场景", (int)scenes_.size());
+    ImGui::TextDisabled(T("当前工程共 %d 个场景，导出的是当前场景"), (int)scenes_.size());
     ImGui::Separator();
 
     for (size_t i = 0; i < scenes_.size(); ++i) {
@@ -4141,7 +3933,7 @@ void Editor::DrawScenePopup() {
         if (ImGui::SmallButton(T("删除"))) DeleteScene((int)i);
         ImGui::EndDisabled();
         ImGui::SameLine();
-        ImGui::TextDisabled("%d 个顶层节点", (int)scenes_[i].roots.size());
+        ImGui::TextDisabled(T("%d 个顶层节点"), (int)scenes_[i].roots.size());
         ImGui::PopID();
     }
 
@@ -4150,7 +3942,7 @@ void Editor::DrawScenePopup() {
         NewScene();
         showScenes_ = false;
     }
-    ImGui::TextDisabled("切换/新建/删除都进撤销栈，按错了撤销即可");
+    ImGui::TextDisabled("%s", T("切换/新建/删除都进撤销栈，按错了撤销即可"));
     ImGui::End();
 }
 
@@ -4163,7 +3955,7 @@ void Editor::DrawAssetsPopup() {
             size_t sl = picked.find_last_of('/');
             std::string nm = (sl == std::string::npos) ? picked : picked.substr(sl + 1);
             ScanAssets();
-            status_ = "已导入素材 " + nm;
+            status_ = T("已导入素材 ") + nm;
             statusTime_ = 2.2f;
         }
     }
@@ -4186,15 +3978,15 @@ void Editor::DrawAssetsPopup() {
     ImGui::SameLine();
     if (ImGui::Button(T("刷新"), ImVec2(halfW, 0))) ScanAssets();
 
-    ImGui::TextDisabled("目录：%s", assetsDir().c_str());
-    ImGui::TextDisabled("也可以在电脑上把文件直接丢进这个目录，点刷新即可");
+    ImGui::TextDisabled(T("目录：%s"), assetsDir().c_str());
+    ImGui::TextDisabled("%s", T("也可以在电脑上把文件直接丢进这个目录，点刷新即可"));
     ImGui::Separator();
 
     const Node* sel = Selected();
     bool selIsImage = sel && (sel->type == NODE_IMAGE || sel->type == NODE_IMAGE_BUTTON);
 
     if (assets_.empty()) {
-        ImGui::TextDisabled("还没有素材。点上面「导入图片」，或用系统文件管理器放进上面的目录。");
+        ImGui::TextDisabled("%s", T("还没有素材。点上面「导入图片」，或用系统文件管理器放进上面的目录。"));
     }
 
     std::string delName;
@@ -4226,7 +4018,7 @@ void Editor::DrawAssetsPopup() {
         ImGui::TextColored(ImVec4(0.45f, 0.80f, 0.60f, 1.0f), "选中图片控件：%s",
                            sel->extra.empty() ? "（还没指定素材）" : sel->extra.c_str());
     } else {
-        ImGui::TextDisabled("选中预览里的图片控件，就能把素材指给它；导出时代码里会带素材文件名注释");
+        ImGui::TextDisabled("%s", T("选中预览里的图片控件，就能把素材指给它；导出时代码里会带素材文件名注释"));
     }
     ImGui::End();
 }
@@ -4253,7 +4045,7 @@ void Editor::AddTemplate(int which) {
 
     if (which == 0) {
         // ---- 登录框 ----
-        win.label = "登录";
+        win.label = T("登录");
         win.width = 320.0f;
         win.height = 268.0f;
         win.children.push_back(mk(NODE_TEXT, "账号"));
@@ -4283,7 +4075,7 @@ void Editor::AddTemplate(int which) {
 
     } else if (which == 1) {
         // ---- 设置页：标签页 + 各类开关 ----
-        win.label = "设置";
+        win.label = T("设置");
         win.width = 360.0f;
         win.height = 300.0f;
 
@@ -4327,7 +4119,7 @@ void Editor::AddTemplate(int which) {
 
     } else if (which == 2) {
         // ---- 顶部工具栏：无标题栏窗口，一排按钮 ----
-        win.label = "工具栏";
+        win.label = T("工具栏");
         win.noTitleBar = true;
         win.autoResize = true;
         win.width = 440.0f;
@@ -4345,7 +4137,7 @@ void Editor::AddTemplate(int which) {
 
     } else {
         // ---- 消息弹窗 ----
-        win.label = "确认";
+        win.label = T("确认");
         win.width = 380.0f;
         win.height = 180.0f;
         Node msg = mk(NODE_TEXTWRAP, "确定要删除这个场景吗？删除后可以撤销，但未保存的改动会一起丢失。");
@@ -4384,7 +4176,7 @@ void Editor::DrawTemplatePopup() {
     ImGui::Begin(T("模板"), &open, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
     if (!open) { showTemplates_ = false; ImGui::End(); return; }
 
-    ImGui::TextDisabled("点一下插到当前场景，之后当普通节点改");
+    ImGui::TextDisabled("%s", T("点一下插到当前场景，之后当普通节点改"));
     ImGui::Separator();
 
     struct Tpl { const char* name; const char* desc; };
@@ -4405,7 +4197,7 @@ void Editor::DrawTemplatePopup() {
         ImGui::PopID();
     }
     ImGui::Separator();
-    ImGui::TextDisabled("模板都在当前场景里，插完可以整体拖动");
+    ImGui::TextDisabled("%s", T("模板都在当前场景里，插完可以整体拖动"));
     ImGui::End();
 }
 
@@ -4474,7 +4266,7 @@ int Editor::WrapSelectionAsComposite() {
         ids.push_back(selectedId_);
     }
     if (ids.empty()) {
-        status_ = "先选中要打包的控件（多选可以一次选一批）";
+        status_ = T("先选中要打包的控件（多选可以一次选一批）");
         statusTime_ = 2.2f;
         return -1;
     }
@@ -4506,7 +4298,7 @@ int Editor::WrapSelectionAsComposite() {
         }
     }
     if (picked.empty()) {
-        status_ = "选中的控件不在同一个容器里，没法打包";
+        status_ = T("选中的控件不在同一个容器里，没法打包");
         statusTime_ = 2.4f;
         return -1;
     }
@@ -4517,7 +4309,7 @@ int Editor::WrapSelectionAsComposite() {
     Node comp;
     comp.id = nextId_++;
     comp.type = NODE_COMPOSITE;
-    comp.label = "组合控件";
+    comp.label = T("组合控件");
     comp.extra = "Widget" + std::to_string(comp.id);
     comp.children = picked;
 
@@ -4556,7 +4348,7 @@ void Editor::UnwrapComposite(int id) {
     int first = kids.empty() ? -1 : kids[0].id;
     SelectNode(first);
     TouchProject();
-    status_ = "已解散组合，子控件放回原来的位置";
+    status_ = T("已解散组合，子控件放回原来的位置");
     statusTime_ = 2.2f;
 }
 
@@ -4580,7 +4372,7 @@ void Editor::DrawAnimDemo() {
     float t = (float)ImGui::GetTime();
 
     ImGui::TextColored(ImVec4(0.52f, 0.62f, 0.78f, 1.0f), "1 · 淡入淡出");
-    ImGui::TextDisabled("alpha = 0.5 - 0.5 * cos(t * π)，两秒一个来回");
+    ImGui::TextDisabled("%s", T("alpha = 0.5 - 0.5 * cos(t * π)，两秒一个来回"));
     {
         float a = 0.5f - 0.5f * cosf(t * 3.14159f);
         ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -4597,13 +4389,13 @@ void Editor::DrawAnimDemo() {
 
     ImGui::Separator();
     ImGui::TextColored(ImVec4(0.52f, 0.62f, 0.78f, 1.0f), "2 · 滑动展开 / 收起");
-    ImGui::TextDisabled("高度按 dt 逼近目标值，BeginChild 自动裁掉溢出部分");
+    ImGui::TextDisabled("%s", T("高度按 dt 逼近目标值，BeginChild 自动裁掉溢出部分"));
     {
         static bool slideOpen = true;
         static float slideH = 96.0f;
         if (ImGui::Button(slideOpen ? "收起" : "展开", ImVec2(120, 0))) slideOpen = !slideOpen;
         ImGui::SameLine();
-        ImGui::TextDisabled("目标高度 %.0f", slideOpen ? 96.0f : 0.0f);
+        ImGui::TextDisabled(T("目标高度 %.0f"), slideOpen ? 96.0f : 0.0f);
         float target = slideOpen ? 96.0f : 0.0f;
         float dt = ImGui::GetIO().DeltaTime;
         if (dt > 0.1f) dt = 0.1f;
@@ -4612,9 +4404,9 @@ void Editor::DrawAnimDemo() {
         if (slideH > 0.5f) {
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.14f, 0.17f, 0.22f, 1.0f));
             ImGui::BeginChild("##slidedemo", ImVec2(0, slideH), ImGuiChildFlags_Border);
-            ImGui::TextUnformatted("这是被裁切的内容区域。");
-            ImGui::TextUnformatted("高度收到 0 时，这几行会一起被推走。");
-            ImGui::TextUnformatted("导出的代码里看不到这个动画，得自己补时间插值。");
+            ImGui::TextUnformatted(T("这是被裁切的内容区域。"));
+            ImGui::TextUnformatted(T("高度收到 0 时，这几行会一起被推走。"));
+            ImGui::TextUnformatted(T("导出的代码里看不到这个动画，得自己补时间插值。"));
             ImGui::EndChild();
             ImGui::PopStyleColor();
         }
@@ -4622,16 +4414,16 @@ void Editor::DrawAnimDemo() {
 
     ImGui::Separator();
     ImGui::TextColored(ImVec4(0.52f, 0.62f, 0.78f, 1.0f), "3 · CollapsingHeader 过渡（ImGui 原生）");
-    ImGui::TextDisabled("这个不用自己写，ImGui 内部就有展开动画");
-    if (ImGui::CollapsingHeader("点我展开 / 收起", ImGuiTreeNodeFlags_DefaultOpen)) {
-        ImGui::TextUnformatted("展开过程本身就是渐变过渡，");
-        ImGui::TextUnformatted("导出的代码照样是 CollapsingHeader，动效自动带着。");
+    ImGui::TextDisabled("%s", T("这个不用自己写，ImGui 内部就有展开动画"));
+    if (ImGui::CollapsingHeader(T("点我展开 / 收起"), ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::TextUnformatted(T("展开过程本身就是渐变过渡，"));
+        ImGui::TextUnformatted(T("导出的代码照样是 CollapsingHeader，动效自动带着。"));
     }
 
     ImGui::Separator();
     ImGui::TextColored(ImVec4(0.45f, 0.78f, 0.62f, 1.0f), "怎么抄：");
-    ImGui::TextDisabled("前两种是「编辑器演示」，导出的界面不会自己动。");
-    if (ImGui::Button("复制示范代码", ImVec2(200, 0))) {
+    ImGui::TextDisabled("%s", T("前两种是「编辑器演示」，导出的界面不会自己动。"));
+    if (ImGui::Button(T("复制示范代码"), ImVec2(200, 0))) {
         const char* demo =
             "// 淡入淡出 / 滑动展开：ImGui 没有动画系统，靠时间插值自己算\n"
             "static float s_anim = 0.0f;                 // 0 = 收起，1 = 展开\n"
@@ -4654,10 +4446,10 @@ void Editor::DrawAnimDemo() {
             "\n"
             "// 方式三：不用写，ImGui 的 CollapsingHeader 自带展开过渡\n";
         JavaInputCopy(demo);
-        status_ = "示范代码已复制到剪贴板";
+        status_ = T("示范代码已复制到剪贴板");
         statusTime_ = 2.0f;
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("贴到自己的绘制函数里就能动");
+    ImGui::TextDisabled("%s", T("贴到自己的绘制函数里就能动"));
     ImGui::End();
 }

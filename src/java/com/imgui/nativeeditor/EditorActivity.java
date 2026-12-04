@@ -50,7 +50,6 @@ public class EditorActivity extends NativeActivity {
     private volatile String live = "";
     private volatile boolean wantCommit = false;
     private volatile boolean ready = false;
-    private volatile boolean codeMode = false;   // 多行代码模式：回车=换行，不当作提交
 
 
     // 自选字体：文件选择器是异步的，native 每 15 帧来问一次
@@ -117,8 +116,6 @@ public class EditorActivity extends NativeActivity {
         // 输入法键盘上的「完成/回车」也算提交
         proxy.setOnEditorActionListener(new TextView.OnEditorActionListener() {
             public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
-                // 代码模式里回车是换行，不能当「完成」
-                if (codeMode) return false;
                 if (event == null || event.getAction() == KeyEvent.ACTION_DOWN) {
                     wantCommit = true;
                 }
@@ -253,54 +250,6 @@ public class EditorActivity extends NativeActivity {
 
     // ================= 供 native 调用（native 线程，方法内自己转 UI 线程） =================
 
-    // ================== 代码输入：复用那个透明代理，只是切成多行 ==================
-    // 之前做过整屏 EditText 覆盖层，部分 ROM 上输入法过一会儿就自己收起来了，
-    // 这里回到跟「改组件名称」完全同一条通路：还是那颗 2×2 的透明 EditText，
-    // 只把类型换成多行，文本由 native 的输入条实时读回显示，稳。
-    public void bridgeOpenCode(final String initial) {
-        runOnUiThread(new Runnable() {
-            public void run() {
-                if (!ready) return;
-                wantCommit = false;
-                codeMode = true;
-                proxy.setSingleLine(false);
-                // 多行不要 ACTION_DONE，否则回车被吞成「提交」
-                proxy.setImeOptions(EditorInfo.IME_ACTION_NONE
-                        | EditorInfo.IME_FLAG_NO_EXTRACT_UI
-                        | EditorInfo.IME_FLAG_NO_FULLSCREEN);
-                // 别用 VISIBLE_PASSWORD：输入法会切到「安全输入」，没有联想词也没有符号页。
-                // 走普通文本 + 多行 + 自动纠错，跟改组件名称时是同一个键盘，联想和符号都在。
-                proxy.setInputType(InputType.TYPE_CLASS_TEXT
-                        | InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                        | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
-                        | InputType.TYPE_TEXT_VARIATION_NORMAL);
-                live = initial == null ? "" : initial;
-                proxy.setText(live);
-                try {
-                    proxy.setSelection(proxy.getText().length());
-                } catch (Throwable ignored) { }
-                proxy.requestFocus();
-                showKeyboard(0);
-            }
-        });
-    }
-
-    /** 收工：把代理切回单行，免得下次改组件名时带着换行 */
-    public void bridgeEndCode() {
-        runOnUiThread(new Runnable() {
-            public void run() {
-                if (!ready) return;
-                codeMode = false;
-                proxy.setSingleLine(true);
-                proxy.setImeOptions(EditorInfo.IME_ACTION_DONE
-                        | EditorInfo.IME_FLAG_NO_EXTRACT_UI
-                        | EditorInfo.IME_FLAG_NO_FULLSCREEN);
-                proxy.setInputType(InputType.TYPE_CLASS_TEXT);
-                live = "";
-                proxy.setText("");
-            }
-        });
-    }
 
     public boolean bridgeReady() {
         return ready;
