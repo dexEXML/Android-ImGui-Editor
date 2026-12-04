@@ -108,6 +108,7 @@ void Editor::DrawEditorUI() {
 
     DrawStatusBar();
     DrawExportPopup();
+    DrawCodePanel();
 
     ImGui::End();
 
@@ -294,6 +295,25 @@ void Editor::DrawToolbar() {
         ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.30f, 1.0f), "%s", T("未保存改动"));
     }
 
+    // 右上角：中英切换独立一颗，固定贴行尾
+    {
+        const float bwLang = 56.0f;
+        float x = ImGui::GetWindowContentRegionMax().x - bwLang;
+        if (x < 0) x = 0;
+        ImGui::SameLine(x);
+        if (ImGui::Button(uiEnglish_ ? "中文" : "EN", ImVec2(bwLang, 0))) {
+            uiEnglish_ = !uiEnglish_;
+            SetUiEnglish(uiEnglish_);
+            if (!workDir_.empty()) {
+                std::ofstream lf((workDir_ + "/ui.lang").c_str(), std::ios::trunc);
+                if (lf) lf << (uiEnglish_ ? "en" : "zh");
+            }
+            status_ = uiEnglish_ ? "Switched to English" : "已切回中文";
+            statusTime_ = 1.8f;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("中文 / English");
+    }
+
     // ================= 第二行：插入 / 资源 / 视图 / 编辑 =================
     if (ImGui::Button(T("插入"), ImVec2(bw, 0))) ImGui::OpenPopup("##menu_insert");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("界面模板：登录框 / 设置页 / 工具栏 / 弹窗");
@@ -340,21 +360,12 @@ void Editor::DrawToolbar() {
         ImGui::MenuItem(T("变量监视"), nullptr, &showVarMonitor_);
         ImGui::MenuItem(T("性能统计"), nullptr, &showStats_);
         ImGui::MenuItem(T("动画演示"), nullptr, &showAnim_);
+        ImGui::MenuItem(T("C++ 代码"), nullptr, &showCode_);
         ImGui::Separator();
         if (ImGui::MenuItem(kbMode_ == 0 ? T("输入法 · 系统") : T("输入法 · 内置"))) {
             kbMode_ = (kbMode_ == 0) ? 1 : 0;
             status_ = kbMode_ == 0 ? "输入法：系统键盘" : "输入法：内置键盘";
             statusTime_ = 1.6f;
-        }
-        if (ImGui::MenuItem(uiEnglish_ ? "中文" : "EN")) {
-            uiEnglish_ = !uiEnglish_;
-            SetUiEnglish(uiEnglish_);
-            if (!workDir_.empty()) {
-                std::ofstream lf((workDir_ + "/ui.lang").c_str(), std::ios::trunc);
-                if (lf) lf << (uiEnglish_ ? "en" : "zh");
-            }
-            status_ = uiEnglish_ ? "Switched to English" : "已切回中文";
-            statusTime_ = 1.8f;
         }
         ImGui::Separator();
         if (ImGui::MenuItem(T("复制日志"))) {
@@ -2799,7 +2810,9 @@ void Editor::CollectTextChars(std::string& out) const {
            "自己算复制示范代码贴到绘制里就能动前两种是演示界面不会同已经出去副本"
            "注意后改动步到函名只保留字母数字下划线处调用"
            "子项自动排列垂直水平网格每行个放不下会溢出容器"
-           "文件插入资源视图编辑多选模式界面模板变量监视性能统计复制日志画布箭头";
+           "文件插入资源视图编辑多选模式界面模板变量监视性能统计复制日志画布箭头"
+           "代码实时跟随界面应用到画布并试玩系统输入法收回这段不是本认得的写法空字节行刷新"
+           "按当前重新生成手动改过停在这个版次这台设备没有输壳没法用已";
 }
 
 void Editor::NotifyFontChanged(const char* msg) {
@@ -3324,6 +3337,113 @@ static void CountBindRec(const std::vector<Node>& list, const std::string& name,
 }
 
 // 变量表窗口：声明变量、改类型无关的初值、删除。导出时只有绑定了的变量才会出现
+void Editor::DrawCodePanel() {
+    // 系统代码编辑器点了「完成」：收回文本，标记为手动改过
+    if (JavaCodeTakeDone()) {
+        codeText_ = JavaCodeText();
+        codeTouched_ = true;
+        status_ = "代码已收回，点「应用到画布」或「应用并试玩」";
+        statusTime_ = 2.2f;
+    }
+    if (!showCode_) return;
+
+    ImGuiIO& io = ImGui::GetIO();
+    ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x * 0.54f, io.DisplaySize.y * 0.86f),
+                             ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.52f, io.DisplaySize.y * 0.52f),
+                            ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (!ImGui::Begin("C++ 代码（实时）", &showCode_, ImGuiWindowFlags_NoCollapse)) {
+        ImGui::End();
+        return;
+    }
+
+    // 跟随：没被手改过就每帧按当前界面重新生成，改控件立即能看到代码变化
+    if (codeFollow_ && !codeTouched_)
+        codeText_ = codegen::Snippet(roots_, &style_, &vars_);
+
+    const float bw = 0.0f;   // 0 = 按文字自适应
+    (void)bw;
+
+    if (ImGui::Button(T("刷新"), ImVec2(0, 0))) {
+        codeText_ = codegen::Snippet(roots_, &style_, &vars_);
+        codeTouched_ = false;
+        status_ = "已按当前界面重新生成";
+        statusTime_ = 1.6f;
+    }
+    ImGui::SameLine();
+    std::string sysEditLabel = std::string(T("编辑")) + "（系统输入法）";
+    if (ImGui::Button(sysEditLabel.c_str(), ImVec2(0, 0))) {
+        if (!JavaInputAvailable()) {
+            status_ = "这台设备没有 Java 输入壳，没法用系统输入法";
+            statusTime_ = 2.4f;
+        } else {
+            JavaCodeOpen(codeText_.c_str());
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(T("复制"), ImVec2(0, 0))) {
+        JavaInputCopy(codeText_.c_str());
+        status_ = "代码已复制";
+        statusTime_ = 1.6f;
+    }
+    ImGui::SameLine();
+    ImGui::Checkbox(T("跟随界面"), &codeFollow_);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("打开时界面一改代码就跟着重生成；手动改过代码会自动停在这一版");
+
+    ImGui::Spacing();
+
+    // 应用：把代码解析回节点树；试玩则同时进试玩模式
+    auto applyToCanvas = [this](bool play) {
+        if (codeText_.empty()) {
+            status_ = "代码是空的";
+            statusTime_ = 2.0f;
+            return;
+        }
+        int nid = 1;
+        std::vector<Node> parsed;
+        int made = ParseImportedCode(codeText_, &parsed, &nid);
+        if (made == 0 || parsed.empty()) {
+            status_ = "没解析出控件：这段代码不是本编辑器认得的写法";
+            statusTime_ = 3.0f;
+            return;
+        }
+        PushUndo();
+        roots_ = parsed;
+        nextId_ = nid;
+        selectedId_ = -1;
+        selIds_.clear();
+        if (play) playMode_ = true;
+        TouchProject();
+        status_ = play ? ("已应用 " + std::to_string(made) + " 个节点，进入试玩")
+                       : ("已应用 " + std::to_string(made) + " 个节点");
+        statusTime_ = 3.0f;
+    };
+
+    if (ImGui::Button(T("应用到画布"), ImVec2(160, 0))) applyToCanvas(false);
+    ImGui::SameLine();
+    {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.76f, 0.45f, 0.10f, 1.0f));
+        if (ImGui::Button(T("应用并试玩"), ImVec2(160, 0))) applyToCanvas(true);
+        ImGui::PopStyleColor();
+    }
+
+    char lines[64];
+    std::snprintf(lines, sizeof(lines), "%d 行 / %d 字节", (int)std::count(codeText_.begin(), codeText_.end(), '\n') + 1,
+                  (int)codeText_.size());
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", lines);
+
+    ImGui::Spacing();
+    float h = ImGui::GetContentRegionAvail().y;
+    if (h < 80.0f) h = 80.0f;
+    ImGui::InputTextMultiline("##codesrc", const_cast<char*>(codeText_.c_str()),
+                              codeText_.size() + 1, ImVec2(-1, h),
+                              ImGuiInputTextFlags_ReadOnly);
+
+    ImGui::End();
+}
+
 void Editor::DrawVarsPopup() {
     if (!showVars_) return;
     ImGuiIO& io = ImGui::GetIO();

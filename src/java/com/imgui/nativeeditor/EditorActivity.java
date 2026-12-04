@@ -50,6 +50,12 @@ public class EditorActivity extends NativeActivity {
     private volatile boolean wantCommit = false;
     private volatile boolean ready = false;
 
+    // 代码编辑器：整屏覆盖层（真 EditText，等宽字体，多行），只在点「编辑代码」时出现
+    private FrameLayout codeBox;
+    private EditText codeEdit;
+    private volatile boolean codeDone = false;
+    private volatile String codeText = "";
+
     // 自选字体：文件选择器是异步的，native 每 15 帧来问一次
     private static final int REQ_FONT = 7001;
     private static final int REQ_IMAGE = 7002;
@@ -134,6 +140,8 @@ public class EditorActivity extends NativeActivity {
             ready = false;
             android.util.Log.e("ImGuiEditor", "输入代理挂载失败：" + t);
         }
+
+        buildCodeBox();
 
         goImmersive();
         installImmersiveKeeper();
@@ -246,6 +254,123 @@ public class EditorActivity extends NativeActivity {
     }
 
     // ================= 供 native 调用（native 线程，方法内自己转 UI 线程） =================
+
+    // ================== 代码编辑器：整屏覆盖层 ==================
+    // 为什么不用那个 2×2 的透明代理：代码要看着打，光标、换行、缩进都得看得见。
+    // 覆盖层 = 不透明深色底 + 等宽 EditText + 右上角「完成」按钮。
+    private void buildCodeBox() {
+        try {
+            codeBox = new FrameLayout(this);
+            codeBox.setBackgroundColor(0xF21A1D23);
+            codeBox.setVisibility(View.GONE);
+
+            codeEdit = new EditText(this);
+            codeEdit.setSingleLine(false);
+            codeEdit.setGravity(Gravity.TOP | Gravity.START);
+            codeEdit.setTextColor(0xFFE6E6E8);
+            codeEdit.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13.0f);
+            codeEdit.setTypeface(android.graphics.Typeface.MONOSPACE);
+            codeEdit.setBackgroundColor(0x00000000);
+            codeEdit.setPadding(28, 56, 28, 28);
+            // 代码不要自动换行，横向滚动（缩进层级才不会糊成一片）
+            codeEdit.setHorizontallyScrolling(true);
+            // 多行 + 不联想：代码里的符号被输入法“纠正”过就很难受了
+            codeEdit.setInputType(InputType.TYPE_CLASS_TEXT
+                    | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                    | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+            codeEdit.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                    | EditorInfo.IME_FLAG_NO_FULLSCREEN);
+            FrameLayout.LayoutParams elp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            codeBox.addView(codeEdit, elp);
+
+            TextView done = new TextView(this);
+            done.setText("完成");
+            done.setTextColor(0xFFFFFFFF);
+            done.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15.0f);
+            done.setGravity(Gravity.CENTER);
+            done.setBackgroundColor(0xFF2E6FB7);
+            done.setPadding(36, 16, 36, 16);
+            FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            blp.gravity = Gravity.TOP | Gravity.END;
+            blp.topMargin = 18;
+            blp.rightMargin = 18;
+            codeBox.addView(done, blp);
+            done.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { finishCodeEdit(); }
+            });
+
+            FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            ((ViewGroup) getWindow().getDecorView()).addView(codeBox, clp);
+        } catch (Throwable t) {
+            android.util.Log.e("ImGuiEditor", "代码层挂载失败：" + t);
+            codeBox = null;
+        }
+    }
+
+    /** 收起覆盖层并把文本交给 native（native 下一次轮询取走） */
+    private void finishCodeEdit() {
+        if (codeEdit != null) codeText = codeEdit.getText().toString();
+        codeDone = true;
+        if (codeEdit != null) {
+            if (imm != null) imm.hideSoftInputFromWindow(codeEdit.getWindowToken(), 0);
+            codeEdit.clearFocus();
+        }
+        if (codeBox != null) codeBox.setVisibility(View.GONE);
+        goImmersive();
+        if (codeBox != null) {
+            codeBox.postDelayed(new Runnable() {
+                public void run() { goImmersive(); }
+            }, 350);
+        }
+    }
+
+    public void bridgeCodeOpen(final String text) {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                if (codeBox == null) return;
+                codeDone = false;
+                codeText = text == null ? "" : text;
+                codeEdit.setText(codeText);
+                try {
+                    codeEdit.setSelection(codeEdit.getText().length());
+                } catch (Throwable ignored) { }
+                codeBox.setVisibility(View.VISIBLE);
+                codeBox.bringToFront();
+                codeEdit.requestFocus();
+                showKeyboard(0);
+            }
+        });
+    }
+
+    /** native 轮询：true = 用户点了「完成」，取一次就清掉 */
+    public boolean bridgeCodeDone() {
+        if (!codeDone) return false;
+        codeDone = false;
+        return true;
+    }
+
+    public String bridgeCodeText() {
+        return codeText == null ? "" : codeText;
+    }
+
+    /** native 主动收起（比如想放弃编辑） */
+    public void bridgeCodeHide() {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                codeDone = false;
+                if (codeEdit != null) {
+                    if (imm != null) imm.hideSoftInputFromWindow(codeEdit.getWindowToken(), 0);
+                    codeEdit.clearFocus();
+                }
+                if (codeBox != null) codeBox.setVisibility(View.GONE);
+                goImmersive();
+            }
+        });
+    }
 
     public boolean bridgeReady() {
         return ready;
