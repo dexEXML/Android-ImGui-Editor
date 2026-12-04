@@ -73,6 +73,33 @@ struct NodeTypeInfo {
 
 extern const NodeTypeInfo kNodeTypes[NODE_TYPE_COUNT];
 
+// ----------------------------- 变量 -----------------------------
+// 用户显式声明的状态变量。控件通过 bindVarName 绑到它，
+// 导出时用的就是这个变量的名字和初值（而不是从 label 反推的名字）。
+enum VarKindDecl {
+    VARD_BOOL = 0,
+    VARD_INT,
+    VARD_FLOAT,
+    VARD_TEXT,
+    VARD_VEC2,
+    VARD_VEC3,
+    VARD_VEC4,
+};
+
+struct VarDecl {
+    std::string name = "var1";
+    int kind = VARD_FLOAT;
+    bool b = false;
+    int i = 0;
+    float f = 0.0f;
+    std::string s;
+    float v[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+};
+
+const char* VarKindName(int kind);          // "bool" / "int" / ...
+int VarKindFromNodeType(int nodeType);      // 控件需要什么类型的变量（-1 = 不需要）
+bool VarKindCompatible(int declKind, int nodeKind);
+
 // ----------------------------- 节点 -----------------------------
 struct Node {
     int id = 0;                         // 稳定 id，生成 ##id 后缀避免重名冲突
@@ -118,6 +145,7 @@ struct Node {
     float vec[4] = {0.0f, 0.0f, 0.0f, 0.0f};   // 多分量数值
     std::string tip;             // 悬停提示（导出 SetItemTooltip）
     std::string extra;           // 第二文本：LabelText 的值 / InputText 的提示 / 代码行正文
+    std::string bindVarName;     // 绑定的变量名（空 = 不绑定，导出时按 label 自动生成）
 
     // 内部标记
     bool applySizeOnce = true;           // 属性面板改过尺寸 → 预览里强制套用一次
@@ -182,10 +210,14 @@ void ClearCustomFont();                                                // 清掉
 // ----------------------------- 代码生成 -----------------------------
 namespace codegen {
 std::vector<std::string> Validate(const std::vector<Node>& roots);
-std::string Snippet(const std::vector<Node>& roots, const EditorStyle* st = nullptr);
-std::string FullDemo(const std::vector<Node>& roots, const EditorStyle* st = nullptr);
-std::string ModuleHeader(const std::vector<Node>& roots);
-std::string ModuleSource(const std::vector<Node>& roots);
+std::string Snippet(const std::vector<Node>& roots, const EditorStyle* st = nullptr,
+                    const std::vector<VarDecl>* decls = nullptr);
+std::string FullDemo(const std::vector<Node>& roots, const EditorStyle* st = nullptr,
+                     const std::vector<VarDecl>* decls = nullptr);
+std::string ModuleHeader(const std::vector<Node>& roots,
+                         const std::vector<VarDecl>* decls = nullptr);
+std::string ModuleSource(const std::vector<Node>& roots,
+                         const std::vector<VarDecl>* decls = nullptr);
 std::string StyleCode(const EditorStyle& st);
 }
 
@@ -240,6 +272,14 @@ private:
     void DrawStylePopup();
     void ApplyPreviewStyle();
     void DrawImportPopup();
+    void DrawVarsPopup();          // 变量表
+    void DrawTreePanel();          // 层级树（组件库同栏切换）
+    void DrawVarMonitor();         // 变量监视器（预览里看实时值）
+
+    // ---- 变量 ----
+    VarDecl* FindVar(const std::string& name);
+    int NewVar(int kind);          // 建一个变量，返回索引
+    void EnsureBoundVars();        // 绑定名失效时自动清理
 
     // ---- 文本输入（系统输入法优先，内置键盘兜底）----
     void OpenInput(int target, Node* n);   // 0=标签 1=变量名 2=下拉选项
@@ -257,6 +297,7 @@ private:
     // ---- 撤销 / 重做 ----
     struct Snapshot {
         std::vector<Node> roots;
+        std::vector<VarDecl> vars;
         int selectedId;
         int nextId;
     };
@@ -269,6 +310,12 @@ private:
 
     // ---- 状态 ----
     std::vector<Node> roots_;
+    std::vector<VarDecl> vars_;
+    int paletteTab_ = 0;             // 0 = 组件库 1 = 层级树
+    bool showVars_ = false;
+    bool showInspector_ = false;     // 预览上叠控件名与尺寸
+    bool showVarMonitor_ = false;    // 预览时看变量实时值
+    int varEditIdx_ = -1;            // 变量表里正在改名的行
     int selectedId_ = -1;
     int nextId_ = 1;
     bool playMode_ = false;          // 试玩模式：预览里可以真的点按钮、拖窗口

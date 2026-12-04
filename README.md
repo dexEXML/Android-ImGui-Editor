@@ -42,6 +42,9 @@ A drag-and-drop visual editor for Dear ImGui running on Android, built with **ND
 - 打包方案：支持 Termux 本地编译打包、AIDE 工程
 - **适配 Android 16 的 16KB 内存页对齐**，规避新版系统 `dlopen` 闪退问题
 - 撤销 / 重做、控件复制、上下排序、删除
+- **变量表**：声明 bool/int/float/text/vec 变量，控件可绑定变量；导出时用变量名与变量初值，多个控件共用同一变量只声明一次
+- **层级树**：与画布双向联动的场景树，容器节点可展开，树里直接点选
+- 检查器叠加：预览上叠出每个控件的名字与尺寸；变量监视器：试玩时实时查看绑定变量的值
 
 **English**
 
@@ -56,6 +59,9 @@ A drag-and-drop visual editor for Dear ImGui running on Android, built with **ND
 - On-device build: Termux scripts and an AIDE project
 - **Android 16 ready — 16 KB page alignment**, avoids the `dlopen` crash on new devices
 - Undo / redo, duplicate, move up / down, delete
+- **Variable table**: declare bool/int/float/text/vec variables, bind widgets to them; export uses the variable name and its initial value, and a variable shared by several widgets is declared only once
+- **Hierarchy tree**: scene tree synced both ways with the canvas; containers expand, click a row to select
+- Inspector overlay: draw each widget's name and size on the preview; variable monitor: watch bound variable values while playing
 
 ---
 

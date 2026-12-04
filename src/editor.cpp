@@ -1,6 +1,8 @@
 // editor.cpp —— 数据模型、项目读写、真实 ImGui 预览（独立上下文 + FBO）
 #include "editor.h"
 
+#include <functional>
+
 #include "imgui_impl_opengl3.h"
 
 #include <GLES3/gl3.h>
@@ -202,6 +204,7 @@ static void WriteNode(std::ofstream& f, const Node& n) {
     f << "V " << n.vec[0] << " " << n.vec[1] << " " << n.vec[2] << " " << n.vec[3] << "\n";
     f << "u " << EscapeField(n.tip) << "\n";
     f << "e " << EscapeField(n.extra) << "\n";
+    if (!n.bindVarName.empty()) f << "B " << EscapeField(n.bindVarName) << "\n";
     f << "k " << n.children.size() << "\n";
     for (size_t i = 0; i < n.children.size(); ++i) {
         WriteNode(f, n.children[i]);
@@ -293,6 +296,11 @@ static Node ReadNode(std::istream& in) {
             std::getline(ls, v);
             if (!v.empty() && v[0] == ' ') v = v.substr(1);
             n.extra = UnescapeField(v);
+        } else if (key == "B") {
+            std::string v;
+            std::getline(ls, v);
+            if (!v.empty() && v[0] == ' ') v = v.substr(1);
+            n.bindVarName = UnescapeField(v);
         } else if (key == "k") {
             int count = 0;
             ls >> count;
@@ -438,6 +446,22 @@ void Editor::RenderPreviewPass(float dt) {
             ImGui::End();
         } else {
             RenderNodesIntoPreview(roots_);
+        }
+
+        // 检查器叠加：每个控件画一圈淡框 + 名字和尺寸，肉眼对齐用
+        if (showInspector_) {
+            ImDrawList* fg = ImGui::GetForegroundDrawList();
+            for (size_t i = 0; i < pickRects_.size(); ++i) {
+                const PickRect& r = pickRects_[i];
+                fg->AddRect(r.min, r.max, IM_COL32(90, 200, 160, 110), 2.0f, 0, 1.0f);
+                char cap[96];
+                const Node* nn = FindNode(roots_, r.id);
+                std::snprintf(cap, sizeof(cap), "%s %.0fx%.0f",
+                              nn ? kNodeTypes[nn->type].name : "?",
+                              r.max.x - r.min.x, r.max.y - r.min.y);
+                fg->AddText(ImVec2(r.min.x + 2.0f, r.min.y - ImGui::GetTextLineHeight() - 1.0f),
+                            IM_COL32(120, 220, 180, 220), cap);
+            }
         }
 
         // 选中框
@@ -1163,6 +1187,98 @@ void Editor::ApplyPreviewStyle() {
 }
 
 // ============================ 项目 ============================
+// ============================ 变量表 ============================
+const char* VarKindName(int kind) {
+    switch (kind) {
+        case VARD_BOOL:  return "bool";
+        case VARD_INT:   return "int";
+        case VARD_FLOAT: return "float";
+        case VARD_TEXT:  return "text";
+        case VARD_VEC2:  return "vec2";
+        case VARD_VEC3:  return "vec3";
+        case VARD_VEC4:  return "vec4";
+        default:         return "float";
+    }
+}
+
+int VarKindFromNodeType(int t) {
+    switch (t) {
+        case NODE_CHECKBOX:      return VARD_BOOL;
+        case NODE_SLIDER:
+        case NODE_DRAGFLOAT:
+        case NODE_INPUTFLOAT:
+        case NODE_PROGRESSBAR:
+        case NODE_SLIDER_ANGLE:  return VARD_FLOAT;
+        case NODE_COMBO:
+        case NODE_LISTBOX:
+        case NODE_INPUTINT:
+        case NODE_SLIDERINT:
+        case NODE_DRAGINT:
+        case NODE_RADIO:
+        case NODE_CHECKBOX_FLAGS: return VARD_INT;
+        case NODE_INPUTTEXT:
+        case NODE_INPUTTEXT_ML:
+        case NODE_INPUTTEXT_HINT: return VARD_TEXT;
+        case NODE_COLOREDIT3:     return VARD_VEC4;
+        case NODE_NUM2:           return VARD_VEC2;
+        case NODE_NUM3:           return VARD_VEC3;
+        case NODE_NUM4:           return VARD_VEC4;
+        default:                  return -1;
+    }
+}
+
+bool VarKindCompatible(int declKind, int nodeKind) {
+    if (nodeKind < 0) return false;
+    if (declKind == nodeKind) return true;
+    bool dn = (declKind == VARD_INT || declKind == VARD_FLOAT);
+    bool nn = (nodeKind == VARD_INT || nodeKind == VARD_FLOAT);
+    return dn && nn;   // 整数和浮点互相兼容
+}
+
+VarDecl* Editor::FindVar(const std::string& name) {
+    if (name.empty()) return nullptr;
+    for (size_t i = 0; i < vars_.size(); ++i) {
+        if (vars_[i].name == name) return &vars_[i];
+    }
+    return nullptr;
+}
+
+int Editor::NewVar(int kind) {
+    PushUndo();
+    VarDecl v;
+    v.kind = kind;
+    int n = 1;
+    std::string base = "var";
+    bool dup = true;
+    while (dup) {
+        dup = false;
+        std::string cand = base + std::to_string(n);
+        for (size_t i = 0; i < vars_.size(); ++i) {
+            if (vars_[i].name == cand) { ++n; dup = true; break; }
+        }
+    }
+    v.name = base + std::to_string(n);
+    vars_.push_back(v);
+    TouchProject();
+    return (int)vars_.size() - 1;
+}
+
+// 变量被删/改名后，节点上的绑定要跟着失效，否则导出会引用不存在的名字
+void Editor::EnsureBoundVars() {
+    for (size_t i = 0; i < vars_.size(); ++i) {
+        if (vars_[i].name.empty()) vars_[i].name = "var" + std::to_string(i + 1);
+    }
+    // 变量被改名或删除后，节点上残留的绑定名会让导出指向不存在的变量，这里一并摘掉
+    std::function<void(std::vector<Node>&)> fix = [&](std::vector<Node>& list) {
+        for (size_t i = 0; i < list.size(); ++i) {
+            if (!list[i].bindVarName.empty() && !FindVar(list[i].bindVarName))
+                list[i].bindVarName.clear();
+            fix(list[i].children);
+        }
+    };
+    fix(roots_);
+}
+
 void Editor::NewProject() {
     roots_.clear();
     selectedId_ = -1;
@@ -1242,6 +1358,14 @@ bool Editor::SaveProject(std::string* err) {
     for (size_t i = 0; i < roots_.size(); ++i) {
         WriteNode(f, roots_[i]);
     }
+    // 变量表放在节点后面：老版本读到 k 就 break，多余的行会被忽略，向后兼容
+    f << "vars " << vars_.size() << "\n";
+    for (size_t i = 0; i < vars_.size(); ++i) {
+        const VarDecl& v = vars_[i];
+        f << "var " << v.kind << " " << (v.b ? 1 : 0) << " " << v.i << " " << v.f
+          << " " << v.v[0] << " " << v.v[1] << " " << v.v[2] << " " << v.v[3]
+          << " " << EscapeField(v.name) << " " << EscapeField(v.s) << "\n";
+    }
     f.close();
     dirty_ = false;
     status_ = "已保存：" + path;
@@ -1278,6 +1402,40 @@ bool Editor::LoadProject(std::string* err) {
     }
     nextId_ = nextId;
     if (nextId_ < 2) nextId_ = 100;
+
+    // 变量表（老工程没有这一段，读到 EOF 就算了）
+    vars_.clear();
+    std::string vtag;
+    while (f >> vtag) {
+        if (vtag != "vars") continue;
+        int vcount = 0;
+        if (!(f >> vcount)) break;
+        std::string line;
+        std::getline(f, line);
+        for (int i = 0; i < vcount; ++i) {
+            if (!std::getline(f, line)) break;
+            std::istringstream ls(line);
+            std::string kw;
+            ls >> kw;
+            if (kw != "var") continue;
+            VarDecl v;
+            int b = 0;
+            ls >> v.kind >> b >> v.i >> v.f >> v.v[0] >> v.v[1] >> v.v[2] >> v.v[3];
+            v.b = (b != 0);
+            std::string rest;
+            std::getline(ls, rest);
+            if (!rest.empty() && rest[0] == ' ') rest = rest.substr(1);
+            size_t sp = rest.find(' ');
+            std::string nm = sp == std::string::npos ? rest : rest.substr(0, sp);
+            std::string tx = sp == std::string::npos ? "" : rest.substr(sp + 1);
+            v.name = UnescapeField(nm);
+            v.s = UnescapeField(tx);
+            if (v.kind < 0 || v.kind > VARD_VEC4) v.kind = VARD_FLOAT;
+            if (!v.name.empty()) vars_.push_back(v);
+        }
+        break;
+    }
+
     selectedId_ = -1;
     dirty_ = false;
     status_ = "已加载：" + path;

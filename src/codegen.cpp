@@ -16,6 +16,7 @@ struct Var {
     const Node* node;
     std::string name;
     int kind;
+    const VarDecl* decl = nullptr;   // 绑定了用户变量时指向它（初值 / 名字都来自这里）
 };
 
 // ------------------------- 小工具 -------------------------
@@ -118,14 +119,54 @@ int KindOf(int type) {
     }
 }
 
-void CollectVars(const std::vector<Node>& list, std::vector<Var>& out, int* counter) {
+const VarDecl* FindDecl(const std::vector<VarDecl>* decls, const std::string& name) {
+    if (!decls || name.empty()) return nullptr;
+    for (size_t i = 0; i < decls->size(); ++i) {
+        if ((*decls)[i].name == name) return &(*decls)[i];
+    }
+    return nullptr;
+}
+
+// VarDecl 的 kind → 导出用类型
+int KindFromDecl(int d) {
+    switch (d) {
+        case VARD_BOOL:  return VK_BOOL;
+        case VARD_INT:   return VK_INT;
+        case VARD_FLOAT: return VK_FLOAT;
+        case VARD_TEXT:  return VK_TEXT;
+        case VARD_VEC2:  return VK_VEC2;
+        case VARD_VEC3:  return VK_VEC3;
+        case VARD_VEC4:  return VK_VEC4;
+        default:         return VK_NONE;
+    }
+}
+
+void CollectVars(const std::vector<Node>& list, std::vector<Var>& out, int* counter,
+                 const std::vector<VarDecl>* decls = nullptr) {
     for (size_t i = 0; i < list.size(); ++i) {
         const Node& n = list[i];
         int kind = KindOf(n.type);
-        if (n.type == NODE_WINDOW && n.closable) kind = VK_BOOL;   // 窗口的「是否打开」
+        const VarDecl* decl = FindDecl(decls, n.bindVarName);
+        // 绑定了变量：类型和名字都听变量的，避免「控件要 float、变量是 int」这种错配
+        if (decl) {
+            int dk = KindFromDecl(decl->kind);
+            bool ok = (kind == VK_NONE) ? true : true;
+            (void)ok;
+            // bool / 整浮点互换允许，其余不兼容就退回自动生成
+            bool compatible = (dk == kind) ||
+                              ((dk == VK_INT || dk == VK_FLOAT) &&
+                               (kind == VK_INT || kind == VK_FLOAT));
+            if (kind == VK_NONE && n.type == NODE_WINDOW) compatible = (dk == VK_BOOL);
+            if (compatible) kind = dk; else decl = nullptr;
+        }
+        if (n.type == NODE_WINDOW && n.closable && !decl) kind = VK_BOOL;   // 窗口的「是否打开」
+        if (n.type == NODE_WINDOW && n.closable && decl) kind = VK_BOOL;
         if (kind != VK_NONE) {
             std::string base;
-            if (n.type == NODE_WINDOW) {
+            if (decl) {
+                base = Sanitize(decl->name);
+                if (base.empty()) base = "var_" + std::to_string(n.id);
+            } else if (n.type == NODE_WINDOW) {
                 base = "winOpen_" + std::to_string(n.id);
             } else {
                 base = Sanitize(n.varName);
@@ -147,9 +188,10 @@ void CollectVars(const std::vector<Node>& list, std::vector<Var>& out, int* coun
             v.node = &n;
             v.name = name;
             v.kind = kind;
+            v.decl = decl;
             out.push_back(v);
         }
-        CollectVars(n.children, out, counter);
+        CollectVars(n.children, out, counter, decls);
     }
 }
 
@@ -188,35 +230,55 @@ void AppendStruct(std::string& out, const std::vector<Var>& vars, const std::str
     if (vars.empty()) {
         out += indent + "    bool placeholder = false; // 当前没有需要保存状态的控件\n";
     }
+    std::vector<std::string> emitted;
     for (size_t i = 0; i < vars.size(); ++i) {
         const Var& v = vars[i];
         const Node& n = *v.node;
+        // 多个控件可以绑同一个变量，结构体成员只声明一次
+        bool dupName = false;
+        for (size_t k = 0; k < emitted.size(); ++k)
+            if (emitted[k] == v.name) { dupName = true; break; }
+        if (dupName) continue;
+        emitted.push_back(v.name);
         switch (v.kind) {
             case VK_BOOL: {
-                bool init = n.boolValue;
-                if (n.type == NODE_WINDOW) init = true;   // 窗口默认是打开的
+                bool init = v.decl ? v.decl->b : n.boolValue;
+                if (n.type == NODE_WINDOW && !v.decl) init = true;   // 窗口默认是打开的
                 out += indent + "    bool " + v.name + " = " + (init ? "true" : "false") + ";\n";
                 break;
             }
-            case VK_FLOAT:
-                out += indent + "    float " + v.name + " = " + Num(n.sliderValue) + "f;\n";
+            case VK_FLOAT: {
+                float init = n.sliderValue;
+                if (v.decl) init = (v.decl->kind == VARD_INT) ? (float)v.decl->i : v.decl->f;
+                out += indent + "    float " + v.name + " = " + Num(init) + "f;\n";
                 break;
+            }
             case VK_INT: {
                 int init = n.comboIndex;
                 if (n.type == NODE_INPUTINT || n.type == NODE_SLIDERINT || n.type == NODE_DRAGINT)
                     init = n.intValue;
+                if (v.decl) init = (v.decl->kind == VARD_FLOAT) ? (int)v.decl->f : v.decl->i;
                 out += indent + "    int " + v.name + " = " + std::to_string(init) + ";\n";
                 break;
             }
-            case VK_TEXT:
-                out += indent + "    char " + v.name + "[" + std::to_string(BufferSize(n)) + "] = \"\";\n";
+            case VK_TEXT: {
+                std::string init = v.decl ? v.decl->s : std::string();
+                out += indent + "    char " + v.name + "[" + std::to_string(BufferSize(n)) + "] = \"" +
+                       Esc(init) + "\";\n";
                 break;
-            case VK_VEC2:
-                out += indent + "    float " + v.name + "[2] = { " + Num(n.vec[0]) + "f, " +
-                       Num(n.vec[1]) + "f };\n";
+            }
+            case VK_VEC2: {
+                const float* q = v.decl ? v.decl->v : n.vec;
+                out += indent + "    float " + v.name + "[2] = { " + Num(q[0]) + "f, " +
+                       Num(q[1]) + "f };\n";
                 break;
+            }
             case VK_VEC3:
-                if (n.type == NODE_COLOREDIT3) {
+                if (v.decl) {
+                    const float* q = v.decl->v;
+                    out += indent + "    float " + v.name + "[3] = { " + Num(q[0]) + "f, " +
+                           Num(q[1]) + "f, " + Num(q[2]) + "f };\n";
+                } else if (n.type == NODE_COLOREDIT3) {
                     out += indent + "    float " + v.name + "[3] = { " + Rgb3(n.color) + " };\n";
                 } else {
                     out += indent + "    float " + v.name + "[3] = { " + Num(n.vec[0]) + "f, " +
@@ -224,7 +286,11 @@ void AppendStruct(std::string& out, const std::vector<Var>& vars, const std::str
                 }
                 break;
             case VK_VEC4:
-                if (n.type == NODE_COLOREDIT3) {
+                if (v.decl) {
+                    const float* q = v.decl->v;
+                    out += indent + "    float " + v.name + "[4] = { " + Num(q[0]) + "f, " +
+                           Num(q[1]) + "f, " + Num(q[2]) + "f, " + Num(q[3]) + "f };\n";
+                } else if (n.type == NODE_COLOREDIT3) {
                     out += indent + "    float " + v.name + "[4] = { " + Rgb3(n.color) +
                            ", 1.00f };\n";
                 } else {
@@ -854,10 +920,11 @@ static void AppendStyled(std::string& out, const EditorStyle* st, int indent) {
 }
 
 // ------------------------- 片段 -------------------------
-std::string Snippet(const std::vector<Node>& roots, const EditorStyle* st) {
+std::string Snippet(const std::vector<Node>& roots, const EditorStyle* st,
+                    const std::vector<VarDecl>* decls) {
     std::vector<Var> vars;
     int counter = 1;
-    CollectVars(roots, vars, &counter);
+    CollectVars(roots, vars, &counter, decls);
 
     std::string out;
     out += "// ============================================================\n";
@@ -884,10 +951,11 @@ std::string Snippet(const std::vector<Node>& roots, const EditorStyle* st) {
 }
 
 // ------------------------- 完整示例 -------------------------
-std::string FullDemo(const std::vector<Node>& roots, const EditorStyle* st) {
+std::string FullDemo(const std::vector<Node>& roots, const EditorStyle* st,
+                     const std::vector<VarDecl>* decls) {
     std::vector<Var> vars;
     int counter = 1;
-    CollectVars(roots, vars, &counter);
+    CollectVars(roots, vars, &counter, decls);
 
     std::string out;
     out += "// ============================================================\n";
@@ -923,10 +991,10 @@ std::string FullDemo(const std::vector<Node>& roots, const EditorStyle* st) {
 }
 
 // ------------------------- 模块化 -------------------------
-std::string ModuleHeader(const std::vector<Node>& roots) {
+std::string ModuleHeader(const std::vector<Node>& roots, const std::vector<VarDecl>* decls) {
     std::vector<Var> vars;
     int counter = 1;
-    CollectVars(roots, vars, &counter);
+    CollectVars(roots, vars, &counter, decls);
 
     std::string out;
     out += "// ============================================================\n";
@@ -944,10 +1012,10 @@ std::string ModuleHeader(const std::vector<Node>& roots) {
     return out;
 }
 
-std::string ModuleSource(const std::vector<Node>& roots) {
+std::string ModuleSource(const std::vector<Node>& roots, const std::vector<VarDecl>* decls) {
     std::vector<Var> vars;
     int counter = 1;
-    CollectVars(roots, vars, &counter);
+    CollectVars(roots, vars, &counter, decls);
 
     std::string out;
     out += "// ============================================================\n";

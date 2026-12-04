@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <string>
 #include <sys/stat.h>
@@ -102,12 +103,14 @@ void Editor::DrawEditorUI() {
     DrawStylePopup();
     DrawImportPopup();
     DrawFontPopup();
+    DrawVarsPopup();
+    DrawVarMonitor();
 }
 
 // ============================ 导出弹窗 ============================
 void Editor::DrawExportPopup() {
     ImGuiIO& io = ImGui::GetIO();
-    if (exportText_.empty()) exportText_ = codegen::Snippet(roots_, &style_);
+    if (exportText_.empty()) exportText_ = codegen::Snippet(roots_, &style_, &vars_);
 
     ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x * 0.82f, io.DisplaySize.y * 0.80f),
                              ImGuiCond_Appearing);
@@ -130,10 +133,10 @@ void Editor::DrawExportPopup() {
         if (ImGui::RadioButton(kinds[i].name, exportKind_ == i)) {
             exportKind_ = i;
             exportText_.clear();
-            if (i == 0) exportText_ = codegen::Snippet(roots_, &style_);
-            else if (i == 1) exportText_ = codegen::FullDemo(roots_, &style_);
-            else if (i == 2) exportText_ = codegen::ModuleHeader(roots_);
-            else exportText_ = codegen::ModuleSource(roots_);
+            if (i == 0) exportText_ = codegen::Snippet(roots_, &style_, &vars_);
+            else if (i == 1) exportText_ = codegen::FullDemo(roots_, &style_, &vars_);
+            else if (i == 2) exportText_ = codegen::ModuleHeader(roots_, &vars_);
+            else exportText_ = codegen::ModuleSource(roots_, &vars_);
         }
     }
     ImGui::TextDisabled("%s", kinds[exportKind_].desc);
@@ -165,10 +168,10 @@ void Editor::DrawExportPopup() {
     ImGui::SameLine();
     if (ImGui::Button("刷新", ImVec2(100, 0))) {
         exportText_.clear();
-        if (exportKind_ == 0) exportText_ = codegen::Snippet(roots_, &style_);
-        else if (exportKind_ == 1) exportText_ = codegen::FullDemo(roots_, &style_);
-        else if (exportKind_ == 2) exportText_ = codegen::ModuleHeader(roots_);
-        else exportText_ = codegen::ModuleSource(roots_);
+        if (exportKind_ == 0) exportText_ = codegen::Snippet(roots_, &style_, &vars_);
+        else if (exportKind_ == 1) exportText_ = codegen::FullDemo(roots_, &style_, &vars_);
+        else if (exportKind_ == 2) exportText_ = codegen::ModuleHeader(roots_, &vars_);
+        else exportText_ = codegen::ModuleSource(roots_, &vars_);
     }
     ImGui::SameLine();
     if (ImGui::Button("关闭", ImVec2(100, 0))) ImGui::CloseCurrentPopup();
@@ -210,7 +213,7 @@ void Editor::DrawToolbar() {
     ImGui::SameLine();
     if (ImGui::Button("导出 C++", ImVec2(140, 0))) {
         exportKind_ = 0;
-        exportText_ = codegen::Snippet(roots_, &style_);
+        exportText_ = codegen::Snippet(roots_, &style_, &vars_);
         exportPath_.clear();
         ImGui::OpenPopup("导出 C++ 代码");
     }
@@ -280,6 +283,15 @@ void Editor::DrawToolbar() {
     if (ImGui::Button("字体", ImVec2(bw, 0))) showFont_ = true;
     ImGui::SameLine();
     if (ImGui::Button("导入", ImVec2(bw, 0))) showImport_ = true;
+    ImGui::SameLine();
+    {
+        // 变量数是这版最该被看见的信息，直接写在按钮上
+        char vb[48];
+        std::snprintf(vb, sizeof(vb), "变量 %d", (int)vars_.size());
+        if (ImGui::Button(vb, ImVec2(bw, 0))) showVars_ = true;
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("变量表：声明变量并绑定到控件，导出的代码会用它");
 
     // 出问题时一键把启动痕迹 + 崩溃现场复制到剪贴板，不用连电脑抓 logcat
     ImGui::SameLine();
@@ -330,6 +342,20 @@ static bool ContainsNoCase(const std::string& hay, const std::string& needle) {
 }
 
 void Editor::DrawPalettePanel() {
+    // 顶部两个标签：组件库 / 层级树。窄屏放不下三栏，就让它俩共用左栏
+    {
+        float halfW = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+        if (ImGui::Button("组件", ImVec2(halfW, 0))) paletteTab_ = 0;
+        ImGui::SameLine();
+        if (ImGui::Button("层级", ImVec2(halfW, 0))) paletteTab_ = 1;
+    }
+    ImGui::Separator();
+
+    if (paletteTab_ == 1) {
+        DrawTreePanel();
+        return;
+    }
+
     // 搜索框：ImGui 的 InputText 在手机上打不进字，这里做成按钮 → 唤起系统键盘
     std::string sb = paletteFilter_.empty() ? "搜索组件…" : ("筛选：" + paletteFilter_);
     sb += "##psearch";
@@ -447,6 +473,10 @@ void Editor::DrawPreviewPanel() {
         previewZoom_ *= 1.25f;
         if (previewZoom_ > 4.0f) previewZoom_ = 4.0f;
     }
+    ImGui::SameLine();
+    if (ImGui::SmallButton(showInspector_ ? "检查器 ✓" : "检查器")) showInspector_ = !showInspector_;
+    ImGui::SameLine();
+    if (ImGui::SmallButton(showVarMonitor_ ? "监视 ✓" : "监视")) showVarMonitor_ = !showVarMonitor_;
     ImGui::SameLine();
     if (ImGui::SmallButton("复位")) {
         previewZoom_ = 1.0f;
@@ -636,6 +666,43 @@ void Editor::DrawPropertyPanel() {
         std::string btnText = shownVar + "##varbtn";
         if (ImGui::Button(btnText.c_str(), ImVec2(-1, 0))) OpenInput(1, n);
         ImGui::TextDisabled("状态变量名 · 只保留字母数字下划线");
+
+        // 绑定到变量表的某个变量：导出时用变量名和变量初值，多个控件可共用一个变量
+        int need = VarKindFromNodeType(n->type);
+        if (need >= 0) {
+            std::string cur = n->bindVarName.empty() ? "（不绑定 · 自动命名）" : n->bindVarName;
+            ImGui::SetNextItemWidth(-1);
+            if (ImGui::BeginCombo("##bindvar", cur.c_str())) {
+                if (ImGui::Selectable("（不绑定 · 自动命名）", n->bindVarName.empty())) {
+                    PushUndo();
+                    n->bindVarName.clear();
+                    TouchProject();
+                }
+                bool any = false;
+                for (size_t i = 0; i < vars_.size(); ++i) {
+                    if (!VarKindCompatible(vars_[i].kind, need)) continue;
+                    any = true;
+                    bool sel = (n->bindVarName == vars_[i].name);
+                    std::string item = vars_[i].name + "  ·  " + VarKindName(vars_[i].kind);
+                    if (ImGui::Selectable(item.c_str(), sel)) {
+                        PushUndo();
+                        n->bindVarName = vars_[i].name;
+                        TouchProject();
+                    }
+                }
+                if (!any) ImGui::TextDisabled("还没有 %s 类型的变量", VarKindName(need));
+                ImGui::Separator();
+                if (ImGui::Selectable("＋ 新建变量并绑定")) {
+                    int idx = NewVar(need);
+                    if (idx >= 0 && idx < (int)vars_.size()) n->bindVarName = vars_[idx].name;
+                }
+                ImGui::EndCombo();
+            }
+            if (n->bindVarName.empty())
+                ImGui::TextDisabled("绑定后在变量表里统一改初值");
+            else
+                ImGui::TextColored(ImVec4(0.45f, 0.80f, 0.60f, 1.0f), "已绑定 %s", n->bindVarName.c_str());
+        }
     }
 
     ImGui::Spacing();
@@ -1438,19 +1505,19 @@ void Editor::ExportToFile(int kind) {
     std::string filename;
     switch (kind) {
         case 0:
-            text = codegen::Snippet(roots_, &style_);
+            text = codegen::Snippet(roots_, &style_, &vars_);
             filename = "menu_snippet.cpp";
             break;
         case 1:
-            text = codegen::FullDemo(roots_, &style_);
+            text = codegen::FullDemo(roots_, &style_, &vars_);
             filename = "menu_demo.cpp";
             break;
         case 2:
-            text = codegen::ModuleHeader(roots_);
+            text = codegen::ModuleHeader(roots_, &vars_);
             filename = "imgui_menu.h";
             break;
         case 3:
-            text = codegen::ModuleSource(roots_);
+            text = codegen::ModuleSource(roots_, &vars_);
             filename = "imgui_menu.cpp";
             break;
         default:
@@ -1479,6 +1546,7 @@ void Editor::ExportToFile(int kind) {
 void Editor::PushUndo() {
     Snapshot snap;
     snap.roots = roots_;
+    snap.vars = vars_;
     snap.selectedId = selectedId_;
     snap.nextId = nextId_;
     undoStack_.push_back(snap);
@@ -1494,12 +1562,14 @@ void Editor::DoUndo() {
     }
     Snapshot cur;
     cur.roots = roots_;
+    cur.vars = vars_;
     cur.selectedId = selectedId_;
     cur.nextId = nextId_;
     redoStack_.push_back(cur);
 
     const Snapshot& prev = undoStack_.back();
     roots_ = prev.roots;
+    vars_ = prev.vars;
     selectedId_ = prev.selectedId;
     nextId_ = prev.nextId;
     undoStack_.pop_back();
@@ -1520,12 +1590,14 @@ void Editor::DoRedo() {
     }
     Snapshot cur;
     cur.roots = roots_;
+    cur.vars = vars_;
     cur.selectedId = selectedId_;
     cur.nextId = nextId_;
     undoStack_.push_back(cur);
 
     const Snapshot& nxt = redoStack_.back();
     roots_ = nxt.roots;
+    vars_ = nxt.vars;
     selectedId_ = nxt.selectedId;
     nextId_ = nxt.nextId;
     redoStack_.pop_back();
@@ -1592,7 +1664,8 @@ void Editor::DrawVirtualKeyboard() {
                              ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings;
     ImGui::Begin("输入文本##kb", nullptr, flags);
 
-    const char* tip = (kbTarget_ == 0) ? "编辑标签"
+    const char* tip = (kbTarget_ == 6) ? "编辑变量名"
+                    : (kbTarget_ == 0) ? "编辑标签"
                     : (kbTarget_ == 1) ? "编辑变量名"
                     : (kbTarget_ == 2) ? "编辑下拉选项"
                     : (kbTarget_ == 4) ? "编辑悬停提示"
@@ -1695,6 +1768,20 @@ void Editor::DrawVirtualKeyboard() {
     if (ImGui::Button("取消", ImVec2(bw2 * 0.6f, bh))) kbOpen_ = false;
     ImGui::SameLine();
     if (ImGui::Button("完成", ImVec2(bw2 * 1.2f, bh))) {
+        if (kbTarget_ == 6) {
+            PushUndo();
+            std::string v;
+            for (size_t i = 0; i < kbText_.size(); ++i) {
+                char c = kbText_[i];
+                if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9') || c == '_')
+                    v += c;
+            }
+            if (varEditIdx_ >= 0 && varEditIdx_ < (int)vars_.size()) vars_[varEditIdx_].name = v;
+            TouchProject();
+            status_ = "变量名已更新";
+            statusTime_ = 1.5f;
+        } else {
         Node* n = FindNode(roots_, kbNodeId_);
         if (n) {
             PushUndo();
@@ -1717,6 +1804,7 @@ void Editor::DrawVirtualKeyboard() {
             TouchProject();
             status_ = "文本已更新";
             statusTime_ = 1.5f;
+        }
         }
         kbOpen_ = false;
     }
@@ -1866,13 +1954,15 @@ static void DrawTextWithCaret(const std::string& text, int caret, float budget) 
 
 // 统一入口：系统键盘可用就用系统键盘（能打任意中文），否则用内置键盘
 void Editor::OpenInput(int target, Node* n) {
-    if (target != 3 && !n) return;
+    if (target != 3 && target != 6 && !n) return;
 
     if (kbMode_ == 0 && JavaInputAvailable()) {
         if (target != 3) PushUndo();      // 记录编辑前状态，取消时撤销这一步即可
         sysTarget_ = target;
-        sysNodeId_ = (target == 3) ? -1 : n->id;
-        if (target == 0) sysBackup_ = n->label;
+        sysNodeId_ = (target == 3 || target == 6) ? -1 : n->id;
+        if (target == 6) sysBackup_ = (varEditIdx_ >= 0 && varEditIdx_ < (int)vars_.size())
+                                        ? vars_[varEditIdx_].name : std::string();
+        else if (target == 0) sysBackup_ = n->label;
         else if (target == 1) sysBackup_ = n->varName;
         else if (target == 2) sysBackup_ = n->comboItems;
         else if (target == 4) sysBackup_ = n->tip;
@@ -1885,7 +1975,9 @@ void Editor::OpenInput(int target, Node* n) {
         kbOpen_ = false;                  // 两个键盘不能同时开
         // 变量名走「关联想」模式，其余走联想 + 纠错
         JavaInputOpen(sysBackup_.c_str(), target == 1);
-        status_ = (target == 3) ? "输入筛选词" : "已唤起系统键盘";
+        status_ = (target == 3) ? "输入筛选词"
+                : (target == 6) ? "输入变量名（字母数字下划线）"
+                                : "已唤起系统键盘";
         statusTime_ = 1.2f;
         return;
     }
@@ -1893,8 +1985,10 @@ void Editor::OpenInput(int target, Node* n) {
     // 兜底：内置自绘键盘（搜索没节点，只能写进 paletteFilter_）
     kbOpen_ = true;
     kbTarget_ = (target == 3) ? 0 : target;
-    kbNodeId_ = (target == 3) ? -1 : n->id;
-    kbText_ = (target == 3) ? paletteFilter_
+    kbNodeId_ = (target == 3 || target == 6) ? -1 : n->id;
+    kbText_ = (target == 6) ? ((varEditIdx_ >= 0 && varEditIdx_ < (int)vars_.size())
+                                ? vars_[varEditIdx_].name : std::string())
+             : (target == 3) ? paletteFilter_
              : (target == 0) ? n->label
              : (target == 1) ? n->varName
              : (target == 2) ? n->comboItems
@@ -1919,6 +2013,30 @@ void Editor::SyncSystemInput() {
             sysTarget_ = -1;
             JavaInputClose(false);
             status_ = "筛选：" + paletteFilter_;
+            statusTime_ = 1.5f;
+        }
+        return;
+    }
+
+    // 变量表改名：不挂节点，直接写 vars_
+    if (sysTarget_ == 6) {
+        std::string live6 = JavaInputLive();
+        UpdateCaretFromLive(live6, sysCaret_, sysLastLive_);
+        std::string v;
+        for (size_t i = 0; i < live6.size(); ++i) {
+            char c = live6[i];
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                (c >= '0' && c <= '9') || c == '_')
+                v += c;
+        }
+        if (varEditIdx_ >= 0 && varEditIdx_ < (int)vars_.size()) vars_[varEditIdx_].name = v;
+        if (JavaInputTakeCommit()) {
+            if (varEditIdx_ >= 0 && varEditIdx_ < (int)vars_.size() && vars_[varEditIdx_].name.empty())
+                vars_[varEditIdx_].name = "var" + std::to_string(varEditIdx_ + 1);
+            sysTarget_ = -1;
+            JavaInputClose(false);
+            TouchProject();
+            status_ = "变量名已更新";
             statusTime_ = 1.5f;
         }
         return;
@@ -1969,7 +2087,8 @@ void Editor::DrawSystemInputBar() {
     if (sysTarget_ < 0) return;
 
     ImGuiIO& io = ImGui::GetIO();
-    const char* what = (sysTarget_ == 0) ? "标签"
+    const char* what = (sysTarget_ == 6) ? "变量名"
+                     : (sysTarget_ == 0) ? "标签"
                      : (sysTarget_ == 1) ? "变量名"
                      : (sysTarget_ == 2) ? "选项"
                      : (sysTarget_ == 4) ? "悬停提示"
@@ -2138,7 +2257,14 @@ void Editor::CollectTextChars(std::string& out) const {
            "已向屏幕刷绿色块初始化完成工作目录字号图集缺字重建自选系统字体"
            // 诊断日志按钮
            "日志启动痕迹崩溃现场复制到剪贴板直接粘贴发出去没有文件可能根本没"
-           "回溯堆栈异常信号设备型号页大小";
+           "回溯堆栈异常信号设备型号页大小"
+           // 变量表 / 层级树 / 检查器 / 监视器
+           "变量表层级组件检查器监视实时值未绑定已绑定删除新建并绑定未使用处"
+           "绑定后统一改初值自动命名不要还没有类型的变量"
+           "绑定了变量的控件导出时用变量名和这里的初值多个控件可共用一个变量"
+           "点上面按钮加一个或者到属性面板里已删除变量名更新字母数字下划线"
+           "未选中层级点一行即选中容器点三角展开场景为空先去加一个"
+           "试玩时操作控件值会跟着变";
 }
 
 void Editor::NotifyFontChanged(const char* msg) {
@@ -2617,4 +2743,239 @@ void Editor::DrawImportPopup() {
     ImGui::EndDisabled();
 
     ImGui::End();
+}
+
+// ============================ 变量表 ============================
+static void CountBindRec(const std::vector<Node>& list, const std::string& name, int* hit) {
+    for (size_t i = 0; i < list.size(); ++i) {
+        if (list[i].bindVarName == name) ++(*hit);
+        CountBindRec(list[i].children, name, hit);
+    }
+}
+
+// 变量表窗口：声明变量、改类型无关的初值、删除。导出时只有绑定了的变量才会出现
+void Editor::DrawVarsPopup() {
+    if (!showVars_) return;
+    ImGuiIO& io = ImGui::GetIO();
+    float w = io.DisplaySize.x * 0.78f;
+    float h = io.DisplaySize.y * 0.74f;
+    if (w > 760.0f) w = 760.0f;
+    if (h > 620.0f) h = 620.0f;
+    ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
+                            ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    bool open = true;
+    ImGui::Begin("变量表", &open, ImGuiWindowFlags_NoSavedSettings);
+    if (!open) { showVars_ = false; ImGui::End(); return; }
+
+    // 新建：四种常用类型并排
+    float bw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 3.0f) / 4.0f;
+    if (ImGui::Button("＋ bool", ImVec2(bw, 0))) NewVar(VARD_BOOL);
+    ImGui::SameLine();
+    if (ImGui::Button("＋ int", ImVec2(bw, 0))) NewVar(VARD_INT);
+    ImGui::SameLine();
+    if (ImGui::Button("＋ float", ImVec2(bw, 0))) NewVar(VARD_FLOAT);
+    ImGui::SameLine();
+    if (ImGui::Button("＋ text", ImVec2(bw, 0))) NewVar(VARD_TEXT);
+
+    ImGui::TextDisabled("绑定了变量的控件，导出时用变量名 + 这里的初值；多个控件可共用一个变量");
+    ImGui::Separator();
+
+    if (vars_.empty()) {
+        ImGui::TextDisabled("还没有变量。点上面按钮加一个，或者到属性面板里「新建变量并绑定」");
+    }
+
+    int delIdx = -1;
+    for (size_t i = 0; i < vars_.size(); ++i) {
+        VarDecl& v = vars_[i];
+        ImGui::PushID((int)i + 9000);
+
+        // 名字：点一下唤起键盘改名，与节点的变量名同一套输入通道
+        bool editing = (sysTarget_ == 6 && varEditIdx_ == (int)i);
+        std::string nb = v.name + (editing ? " ✎" : "");
+        if (ImGui::Button(nb.c_str(), ImVec2(150, 0))) {
+            varEditIdx_ = (int)i;
+            OpenInput(6, nullptr);
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("%-6s", VarKindName(v.kind));
+        ImGui::SameLine();
+
+        float editW = 160.0f;
+        switch (v.kind) {
+            case VARD_BOOL:
+                ImGui::Checkbox("##bv", &v.b);
+                break;
+            case VARD_INT:
+                ImGui::SetNextItemWidth(editW);
+                if (ImGui::DragInt("##iv", &v.i, 0.2f, -1000000, 1000000)) TouchProject();
+                break;
+            case VARD_FLOAT:
+                ImGui::SetNextItemWidth(editW);
+                if (ImGui::DragFloat("##fv", &v.f, 0.05f, -1000000.0f, 1000000.0f, "%.3f"))
+                    TouchProject();
+                break;
+            case VARD_TEXT:
+                ImGui::TextDisabled("%s", v.s.empty() ? "（空串）" : v.s.c_str());
+                break;
+            default: {
+                ImGui::SetNextItemWidth(editW);
+                if (ImGui::DragFloat4("##vv", v.v, 0.02f, -1000000.0f, 1000000.0f, "%.2f"))
+                    TouchProject();
+                break;
+            }
+        }
+
+        ImGui::SameLine();
+        int hit = 0;
+        CountBindRec(roots_, v.name, &hit);
+        ImGui::TextDisabled(hit ? "绑定 %d 处" : "未使用", hit);
+
+        ImGui::SameLine();
+        if (ImGui::SmallButton("删除")) delIdx = (int)i;
+        ImGui::PopID();
+    }
+
+    if (delIdx >= 0) {
+        PushUndo();
+        std::string gone = vars_[delIdx].name;
+        vars_.erase(vars_.begin() + delIdx);
+        // 绑定清理交给 EnsureBoundVars：名字不存在的一律摘掉
+        EnsureBoundVars();
+        TouchProject();
+        status_ = "已删除变量 " + gone;
+        statusTime_ = 1.8f;
+    }
+
+    ImGui::Separator();
+    if (ImGui::Button("完成", ImVec2(120, 0))) showVars_ = false;
+    ImGui::End();
+}
+
+// ============================ 变量监视器 ============================
+// 变量本身不在预览里跑（预览直接改节点字段），所以「实时值」取第一个绑定控件的当前值：
+// 试玩时拖动滑块，这里的数字会跟着变，用来确认绑定关系对不对
+static Node* FindBoundNode(std::vector<Node>& list, const std::string& varName) {
+    for (size_t i = 0; i < list.size(); ++i) {
+        if (list[i].bindVarName == varName) return &list[i];
+        if (Node* r = FindBoundNode(list[i].children, varName)) return r;
+    }
+    return nullptr;
+}
+
+static std::string NodeValueText(const Node& n) {
+    char b[128];
+    switch (n.type) {
+        case NODE_CHECKBOX:
+        case NODE_CHECKBOX_FLAGS:
+        case NODE_SELECTABLE:
+        case NODE_MENU_ITEM:
+            return n.boolValue ? "true" : "false";
+        case NODE_SLIDER:
+        case NODE_DRAGFLOAT:
+        case NODE_INPUTFLOAT:
+        case NODE_PROGRESSBAR:
+        case NODE_SLIDER_ANGLE:
+            std::snprintf(b, sizeof(b), "%.3f", n.sliderValue);
+            return b;
+        case NODE_SLIDERINT:
+        case NODE_DRAGINT:
+        case NODE_INPUTINT:
+            std::snprintf(b, sizeof(b), "%d", n.intValue);
+            return b;
+        case NODE_COMBO:
+        case NODE_LISTBOX:
+        case NODE_RADIO:
+            std::snprintf(b, sizeof(b), "idx %d", n.comboIndex);
+            return b;
+        case NODE_COLOREDIT3:
+            std::snprintf(b, sizeof(b), "%.2f %.2f %.2f", n.vec[0], n.vec[1], n.vec[2]);
+            return b;
+        default:
+            break;
+    }
+    if (n.type == NODE_NUM2 || n.type == NODE_NUM3 || n.type == NODE_NUM4) {
+        std::snprintf(b, sizeof(b), "%.2f %.2f %.2f", n.vec[0], n.vec[1], n.vec[2]);
+        return b;
+    }
+    if (n.type == NODE_INPUTTEXT || n.type == NODE_INPUTTEXT_ML || n.type == NODE_INPUTTEXT_HINT)
+        return std::string(n.textBuf);
+    return "—";
+}
+
+void Editor::DrawVarMonitor() {
+    if (!showVarMonitor_) return;
+    ImGuiIO& io = ImGui::GetIO();
+    float w = 320.0f;
+    if (w > io.DisplaySize.x * 0.6f) w = io.DisplaySize.x * 0.6f;
+    ImGui::SetNextWindowSize(ImVec2(w, 0), ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - w - 24.0f, 96.0f), ImGuiCond_Appearing);
+    if (!ImGui::Begin("变量监视", &showVarMonitor_,
+                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::End();
+        return;
+    }
+    if (vars_.empty()) ImGui::TextDisabled("没有变量");
+    for (size_t i = 0; i < vars_.size(); ++i) {
+        Node* bn = FindBoundNode(roots_, vars_[i].name);
+        std::string val = bn ? NodeValueText(*bn) : std::string("未绑定");
+        ImGui::TextColored(ImVec4(0.52f, 0.62f, 0.78f, 1.0f), "%s", vars_[i].name.c_str());
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", VarKindName(vars_[i].kind));
+        ImGui::SameLine();
+        if (bn) ImGui::Text("%s", val.c_str());
+        else ImGui::TextDisabled("%s", val.c_str());
+    }
+    ImGui::Separator();
+    ImGui::TextDisabled("试玩时操作控件，值会跟着变");
+    ImGui::End();
+}
+
+// ============================ 层级树 ============================
+// 和画布双向联动：点树 → 选中节点；选中节点在树里高亮
+void Editor::DrawTreePanel() {
+    ImGui::TextDisabled("层级 · 点一行即选中，容器点三角展开");
+    ImGui::Separator();
+
+    if (roots_.empty()) {
+        ImGui::TextDisabled("场景为空，先去「组件」加一个");
+        return;
+    }
+
+    std::function<void(std::vector<Node>&, int)> walk = [&](std::vector<Node>& list, int depth) {
+        for (size_t i = 0; i < list.size(); ++i) {
+            Node& n = list[i];
+            ImGui::PushID(n.id);
+
+            ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow |
+                                       ImGuiTreeNodeFlags_SpanAvailWidth |
+                                       ImGuiTreeNodeFlags_DefaultOpen;
+            if (n.children.empty()) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+            if (n.id == selectedId_) flags |= ImGuiTreeNodeFlags_Selected;
+
+            std::string caption = n.label.empty() ? std::string("（空）") : n.label;
+            caption += "  ·  " + std::string(kNodeTypes[n.type].name);
+            if (!n.bindVarName.empty()) caption += "  →" + n.bindVarName;
+
+            bool isOpen = ImGui::TreeNodeEx("##t", flags, "%s", caption.c_str());
+            if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) SelectNode(n.id);
+
+            if (isOpen && !n.children.empty()) {
+                walk(n.children, depth + 1);
+                ImGui::TreePop();
+            }
+            ImGui::PopID();
+        }
+    };
+    walk(roots_, 0);
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    if (selectedId_ >= 0) {
+        const Node* cur = FindNode(roots_, selectedId_);
+        if (cur) ImGui::TextColored(ImVec4(0.45f, 0.80f, 0.60f, 1.0f), "选中 #%d %s", cur->id,
+                                    kNodeTypes[cur->type].name);
+    } else {
+        ImGui::TextDisabled("未选中");
+    }
 }
