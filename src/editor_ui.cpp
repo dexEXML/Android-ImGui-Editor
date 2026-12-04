@@ -122,6 +122,7 @@ void Editor::DrawEditorUI() {
     DrawScenePopup();
     DrawAssetsPopup();
     DrawTemplatePopup();
+    DrawAnimDemo();
 }
 
 // ============================ 导出弹窗 ============================
@@ -552,6 +553,8 @@ void Editor::DrawPreviewPanel() {
     ImGui::SameLine();
     if (ImGui::SmallButton(showStats_ ? T("统计 ✓") : T("统计"))) showStats_ = !showStats_;
     ImGui::SameLine();
+    if (ImGui::SmallButton(showAnim_ ? T("动画 ✓") : T("动画"))) showAnim_ = !showAnim_;
+    ImGui::SameLine();
     if (ImGui::SmallButton(T("复位"))) {
         previewZoom_ = 1.0f;
         previewPanX_ = 0.0f;
@@ -737,6 +740,13 @@ void Editor::DrawPropertyPanel() {
         }
 
         ImGui::Separator();
+        if (ImGui::Button(T("封装为组合控件"), ImVec2(-1, 0))) {
+            WrapSelectionAsComposite();
+            return;      // 节点已经被搬进新组合里，这一帧不能再碰旧指针
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("把这一批打包成一个控件，导出成独立的 DrawXxx() 函数");
+
         if (ImGui::Button(T("退出多选"), ImVec2(-1, 0))) {
             multiSel_ = false;
             int keep = selectedId_;
@@ -785,13 +795,20 @@ void Editor::DrawPropertyPanel() {
         }
     }
     {
-        float q = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 4.0f) * 0.25f;
-        if (q < 36.0f) q = 36.0f;
+        float q = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 4.0f) * 0.20f;
+        if (q < 30.0f) q = 30.0f;
         if (ImGui::Button(T("上移"), ImVec2(q, 0))) MoveSelected(-1);
         ImGui::SameLine();
         if (ImGui::Button(T("下移"), ImVec2(q, 0))) MoveSelected(1);
         ImGui::SameLine();
         if (ImGui::Button(T("复制"), ImVec2(q, 0))) DuplicateSelected();
+        ImGui::SameLine();
+        bool wrapNow = false;
+        ImGui::BeginDisabled(n->type == NODE_COMPOSITE);
+        if (ImGui::Button(T("封装"), ImVec2(q, 0))) wrapNow = true;
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("把选中的控件打包成一个组合控件，导出成独立函数");
         ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.46f, 0.15f, 0.17f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.58f, 0.19f, 0.22f, 1.0f));
@@ -800,6 +817,10 @@ void Editor::DrawPropertyPanel() {
         ImGui::PopStyleColor(3);
         ImGui::SameLine();
         ImGui::TextDisabled("%d/%d", index + 1, siblingCount);
+        if (wrapNow) {
+            WrapSelectionAsComposite();   // 节点被搬进新组合，指针失效，立刻退出
+            return;
+        }
     }
     ImGui::Separator();
 
@@ -866,6 +887,26 @@ void Editor::DrawPropertyPanel() {
             else
                 ImGui::TextColored(ImVec4(0.45f, 0.80f, 0.60f, 1.0f), "已绑定 %s", n->bindVarName.c_str());
         }
+    }
+
+    // 组合控件：函数名 + 解散
+    if (n->type == NODE_COMPOSITE) {
+        ImGui::Separator();
+        ImGui::TextColored(ImVec4(0.45f, 0.78f, 0.62f, 1.0f), "组合控件 · 导出为独立函数");
+        {
+            std::string fn = "Draw" + (n->extra.empty() ? ("Widget" + std::to_string(n->id)) : n->extra) + "()";
+            if (ImGui::Button(fn.c_str(), ImVec2(-1, 0))) OpenInput(5, n);
+            ImGui::TextDisabled("函数名 · 只保留字母数字下划线");
+        }
+        float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+        if (ImGui::Button("解散组合", ImVec2(half, 0))) {
+            int cid = n->id;
+            UnwrapComposite(cid);
+            return;
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("子控件 %d 个", (int)n->children.size());
+        ImGui::TextDisabled("导出时其它地方只留一行 DrawXxx() 调用");
     }
 
     // 容器节点：一键把子项圈进多选，接着就能批量改
@@ -2698,7 +2739,14 @@ void Editor::CollectTextChars(std::string& out) const {
            "确定要删除这个场景吗后可以撤销未保存的改动会一起丢失说明文字骨架"
            "点一下插到当前场景之后当普通节点改无标题栏一排按钮贴顶整体拖动插完"
            "统计帧率最大嵌套容器嵌套偏深建议拆成组层控件数量"
-           "自动声明个控件需要状态变量已绑定的直接复用未按类型命名";
+           "自动声明个控件需要状态变量已绑定的直接复用未按类型命名"
+           // 组合控件 / 动画演示
+           "组合控件导出为独立函数解散子控件个数封装把选中的打包成一成"
+           "动画演示淡入淡出滑动展开收起折叠头渡原生点我展开过程本身渐变"
+           "两秒来回目标高度按逼近自动裁掉溢出部分提示条被裁切的内容区域"
+           "这几行会一起动作推走看到得这么写能得到什么效果参照没有系统靠时间插值"
+           "自己算复制示范代码贴到绘制里就能动前两种是演示界面不会同已经出去副本"
+           "注意后改动步到函名只保留字母数字下划线处调用";
 }
 
 void Editor::NotifyFontChanged(const char* msg) {
@@ -3816,4 +3864,201 @@ void Editor::DrawStatsOverlay(ImVec2 imMin, ImVec2 imSize) {
         dl->AddText(ImVec2(p.x + pad, y), IM_COL32(240, 176, 60, 255), "嵌套偏深，建议拆成组");
     }
     (void)leafs;
+}
+
+// ======================== 组合控件：封装 / 解散 ========================
+int Editor::WrapSelectionAsComposite() {
+    std::vector<int> ids;
+    if (HasMulti()) {
+        ids = selIds_;
+    } else if (selectedId_ >= 0) {
+        ids.push_back(selectedId_);
+    }
+    if (ids.empty()) {
+        status_ = "先选中要打包的控件（多选可以一次选一批）";
+        statusTime_ = 2.2f;
+        return -1;
+    }
+
+    std::vector<Node>* parent = FindSiblings(roots_, ids[0]);
+    if (!parent) return -1;
+
+    // 只收同一个父容器里的节点：跨容器的没法排成一个组
+    std::vector<Node> picked;
+    std::vector<int> pickedIdx;
+    int skipped = 0;
+    for (size_t k = 0; k < ids.size(); ++k) {
+        bool found = false;
+        for (size_t i = 0; i < parent->size(); ++i) {
+            if ((*parent)[i].id == ids[k]) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) { skipped++; continue; }
+    }
+    for (size_t i = 0; i < parent->size(); ++i) {
+        for (size_t k = 0; k < ids.size(); ++k) {
+            if ((*parent)[i].id == ids[k]) {
+                picked.push_back((*parent)[i]);
+                pickedIdx.push_back((int)i);
+                break;
+            }
+        }
+    }
+    if (picked.empty()) {
+        status_ = "选中的控件不在同一个容器里，没法打包";
+        statusTime_ = 2.4f;
+        return -1;
+    }
+
+    PushUndo();
+    int insertAt = pickedIdx[0];
+
+    Node comp;
+    comp.id = nextId_++;
+    comp.type = NODE_COMPOSITE;
+    comp.label = "组合控件";
+    comp.extra = "Widget" + std::to_string(comp.id);
+    comp.children = picked;
+
+    // 从父列表里摘掉原来的，从后往前删，前面的下标才不会乱
+    for (int k = (int)pickedIdx.size() - 1; k >= 0; --k) {
+        int idx = pickedIdx[k];
+        if (idx >= 0 && idx < (int)parent->size()) parent->erase(parent->begin() + idx);
+    }
+    if (insertAt > (int)parent->size()) insertAt = (int)parent->size();
+    parent->insert(parent->begin() + insertAt, comp);
+
+    multiSel_ = false;
+    selIds_.clear();
+    SelectNode(comp.id);
+    TouchProject();
+    status_ = skipped > 0 ? "已封装为组合控件（有 " + std::to_string(skipped) + " 个跨容器的没带上）"
+                          : "已封装为组合控件：导出时是一个独立函数";
+    statusTime_ = 2.6f;
+    return comp.id;
+}
+
+void Editor::UnwrapComposite(int id) {
+    std::vector<Node>* parent = FindSiblings(roots_, id);
+    if (!parent) return;
+    int idx = -1;
+    for (size_t i = 0; i < parent->size(); ++i) {
+        if ((*parent)[i].id == id) { idx = (int)i; break; }
+    }
+    if (idx < 0) return;
+
+    PushUndo();
+    std::vector<Node> kids = (*parent)[idx].children;
+    parent->erase(parent->begin() + idx);
+    for (size_t i = 0; i < kids.size(); ++i)
+        parent->insert(parent->begin() + idx + (int)i, kids[i]);
+    int first = kids.empty() ? -1 : kids[0].id;
+    SelectNode(first);
+    TouchProject();
+    status_ = "已解散组合，子控件放回原来的位置";
+    statusTime_ = 2.2f;
+}
+
+// ============================ 动画演示 ============================
+// 说明：这里的动画是编辑器自己在动，给的是「这么写能得到什么效果」的参照。
+// ImGui 没有动画系统，登录框淡入这种要靠时间插值，所以右下角给一段可复制的示范代码。
+void Editor::DrawAnimDemo() {
+    if (!showAnim_) return;
+    ImGuiIO& io = ImGui::GetIO();
+    float w = io.DisplaySize.x * 0.5f;
+    if (w > 460.0f) w = 460.0f;
+    float h = io.DisplaySize.y * 0.72f;
+    if (h > 620.0f) h = 620.0f;
+    ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
+                            ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    bool open = true;
+    ImGui::Begin(T("动画演示"), &open, ImGuiWindowFlags_NoSavedSettings);
+    if (!open) { showAnim_ = false; ImGui::End(); return; }
+
+    float t = (float)ImGui::GetTime();
+
+    ImGui::TextColored(ImVec4(0.52f, 0.62f, 0.78f, 1.0f), "1 · 淡入淡出");
+    ImGui::TextDisabled("alpha = 0.5 - 0.5 * cos(t * π)，两秒一个来回");
+    {
+        float a = 0.5f - 0.5f * cosf(t * 3.14159f);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        float bw = ImGui::GetContentRegionAvail().x;
+        float bh = ImGui::GetFrameHeight() * 1.6f;
+        dl->AddRectFilled(p, ImVec2(p.x + bw, p.y + bh),
+                          ImGui::GetColorU32(ImVec4(0.26f, 0.59f, 0.98f, a)), 6.0f);
+        ImVec2 ts = ImGui::CalcTextSize("淡入淡出的提示条");
+        dl->AddText(ImVec2(p.x + (bw - ts.x) * 0.5f, p.y + (bh - ts.y) * 0.5f),
+                    ImGui::GetColorU32(ImVec4(1, 1, 1, a)), "淡入淡出的提示条");
+        ImGui::Dummy(ImVec2(bw, bh));
+    }
+
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4(0.52f, 0.62f, 0.78f, 1.0f), "2 · 滑动展开 / 收起");
+    ImGui::TextDisabled("高度按 dt 逼近目标值，BeginChild 自动裁掉溢出部分");
+    {
+        static bool slideOpen = true;
+        static float slideH = 96.0f;
+        if (ImGui::Button(slideOpen ? "收起" : "展开", ImVec2(120, 0))) slideOpen = !slideOpen;
+        ImGui::SameLine();
+        ImGui::TextDisabled("目标高度 %.0f", slideOpen ? 96.0f : 0.0f);
+        float target = slideOpen ? 96.0f : 0.0f;
+        float dt = ImGui::GetIO().DeltaTime;
+        if (dt > 0.1f) dt = 0.1f;
+        slideH += (target - slideH) * (1.0f - expf(-10.0f * dt));
+        if (slideH < 0.5f && target <= 0.0f) slideH = 0.5f;   // 高度为 0 的 child 在某些版本里会崩
+        if (slideH > 0.5f) {
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.14f, 0.17f, 0.22f, 1.0f));
+            ImGui::BeginChild("##slidedemo", ImVec2(0, slideH), ImGuiChildFlags_Border);
+            ImGui::TextUnformatted("这是被裁切的内容区域。");
+            ImGui::TextUnformatted("高度收到 0 时，这几行会一起被推走。");
+            ImGui::TextUnformatted("导出的代码里看不到这个动画，得自己补时间插值。");
+            ImGui::EndChild();
+            ImGui::PopStyleColor();
+        }
+    }
+
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4(0.52f, 0.62f, 0.78f, 1.0f), "3 · CollapsingHeader 过渡（ImGui 原生）");
+    ImGui::TextDisabled("这个不用自己写，ImGui 内部就有展开动画");
+    if (ImGui::CollapsingHeader("点我展开 / 收起", ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::TextUnformatted("展开过程本身就是渐变过渡，");
+        ImGui::TextUnformatted("导出的代码照样是 CollapsingHeader，动效自动带着。");
+    }
+
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4(0.45f, 0.78f, 0.62f, 1.0f), "怎么抄：");
+    ImGui::TextDisabled("前两种是「编辑器演示」，导出的界面不会自己动。");
+    if (ImGui::Button("复制示范代码", ImVec2(200, 0))) {
+        const char* demo =
+            "// 淡入淡出 / 滑动展开：ImGui 没有动画系统，靠时间插值自己算\n"
+            "static float s_anim = 0.0f;                 // 0 = 收起，1 = 展开\n"
+            "float target = g.open ? 1.0f : 0.0f;\n"
+            "float dt = ImGui::GetIO().DeltaTime;\n"
+            "s_anim += (target - s_anim) * (1.0f - expf(-10.0f * dt));\n"
+            "\n"
+            "// 方式一：整体透明度（适合提示条 / 弹层）\n"
+            "ImGui::PushStyleVar(ImGuiStyleVar_Alpha, s_anim);\n"
+            "ImGui::TextUnformatted(\"淡入淡出的内容\");\n"
+            "ImGui::PopStyleVar();\n"
+            "\n"
+            "// 方式二：高度展开（适合折叠区域，Child 会裁掉溢出）\n"
+            "float h = 120.0f * s_anim;\n"
+            "if (h > 0.5f) {\n"
+            "    ImGui::BeginChild(\"##panel\", ImVec2(0, h), ImGuiChildFlags_Border);\n"
+            "    // 内容\n"
+            "    ImGui::EndChild();\n"
+            "}\n"
+            "\n"
+            "// 方式三：不用写，ImGui 的 CollapsingHeader 自带展开过渡\n";
+        JavaInputCopy(demo);
+        status_ = "示范代码已复制到剪贴板";
+        statusTime_ = 2.0f;
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("贴到自己的绘制函数里就能动");
+    ImGui::End();
 }

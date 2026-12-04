@@ -352,6 +352,20 @@ std::string WindowFlags(const Node& n) {
     return f;
 }
 
+// ---- 组合控件：导出一个独立函数，节点树里只留调用 ----
+std::string CompFuncName(const Node& n) {
+    std::string f = Sanitize(n.extra);
+    if (f.empty()) f = "Widget" + std::to_string(n.id);
+    return f;
+}
+
+void CollectComposites(const std::vector<Node>& list, std::vector<const Node*>& out) {
+    for (size_t i = 0; i < list.size(); ++i) {
+        if (list[i].type == NODE_COMPOSITE) out.push_back(&list[i]);
+        CollectComposites(list[i].children, out);
+    }
+}
+
 void EmitNode(std::string& out, const Node& n, int indent, const std::vector<Var>& vars,
               const std::string& stateVar) {
     std::string p;
@@ -625,6 +639,12 @@ void EmitNode(std::string& out, const Node& n, int indent, const std::vector<Var
             break;
         }
 
+        case NODE_COMPOSITE:
+            // 组合控件导出成独立函数，这里只留一行调用
+            if (stateVar == "s") out += p + "Draw" + CompFuncName(n) + "(s);\n";
+            else                 out += p + "Draw" + CompFuncName(n) + "();\n";
+            break;
+
         case NODE_GROUP:
             out += p + "ImGui::BeginGroup();\n";
             for (size_t i = 0; i < n.children.size(); ++i)
@@ -803,6 +823,27 @@ bool HasImageDeep(const std::vector<Node>& list) {
     return false;
 }
 
+// 组合控件的函数声明 + 定义。先全量声明再定义，组合里套组合也不会顺序报错
+void EmitCompositeBlock(std::string& out, const std::vector<const Node*>& comps,
+                        const std::vector<Var>& vars, bool module) {
+    if (comps.empty()) return;
+    for (size_t i = 0; i < comps.size(); ++i) {
+        const Node& n = *comps[i];
+        if (module) out += "void Draw" + CompFuncName(n) + "(State& s);\n";
+        else        out += "static void Draw" + CompFuncName(n) + "();\n";
+    }
+    out += "\n";
+    for (size_t i = 0; i < comps.size(); ++i) {
+        const Node& n = *comps[i];
+        if (module) out += "void Draw" + CompFuncName(n) + "(State& s) {\n";
+        else        out += "static void Draw" + CompFuncName(n) + "() {\n";
+        for (size_t k = 0; k < n.children.size(); ++k) {
+            EmitNode(out, n.children[k], 1, vars, module ? "s" : "g");
+        }
+        out += "}\n\n";
+    }
+}
+
 void AppendDrawBody(std::string& out, const std::vector<Node>& roots, const std::vector<Var>& vars,
                     const std::string& stateVar) {
     if (HasImageDeep(roots)) {
@@ -903,6 +944,7 @@ std::vector<std::string> Validate(const std::vector<Node>& roots,
     Walk::Run(roots, all);
 
     std::vector<std::string> names;
+    std::vector<std::string> compNames;
     for (size_t i = 0; i < all.size(); ++i) {
         const Node& n = *all[i];
         if (n.label.empty() && KindOf(n.type) == VK_NONE && n.type != NODE_SEPARATOR &&
@@ -916,6 +958,17 @@ std::vector<std::string> Validate(const std::vector<Node>& roots,
         }
         if (n.type == NODE_COMBO && SplitItems(n).size() < 2) {
             issues.push_back("下拉框「" + n.label + "」至少需要 2 个选项。");
+        }
+        if (n.type == NODE_COMPOSITE) {
+            if (n.children.empty())
+                issues.push_back("组合控件「" + n.label + "」是空的，导出会得到一个空函数。");
+            std::string fn = "Draw" + CompFuncName(n);
+            for (size_t k = 0; k < compNames.size(); ++k)
+                if (compNames[k] == fn) {
+                    issues.push_back("组合控件函数名「" + fn + "」重复，改一个函数名再导出。");
+                    break;
+                }
+            compNames.push_back(fn);
         }
         if (!n.bindVarName.empty()) {
             const VarDecl* d = FindDecl(decls, n.bindVarName);
@@ -1026,6 +1079,11 @@ std::string Snippet(const std::vector<Node>& roots, const EditorStyle* st,
     AppendComboArrays(out, vars);
     AppendStruct(out, vars, "MenuState", "");
     out += "static MenuState g;\n\n";
+    {
+        std::vector<const Node*> comps;
+        CollectComposites(roots, comps);
+        EmitCompositeBlock(out, comps, vars, false);
+    }
     if (st) {
         out += ThemeFunction(*st, "");
         out += "\n";
@@ -1066,6 +1124,11 @@ std::string FullDemo(const std::vector<Node>& roots, const EditorStyle* st,
     AppendComboArrays(out, vars);
     AppendStruct(out, vars, "MenuState", "");
     out += "static MenuState g;\n\n";
+    {
+        std::vector<const Node*> comps;
+        CollectComposites(roots, comps);
+        EmitCompositeBlock(out, comps, vars, false);
+    }
     if (st) {
         out += ThemeFunction(*st, "");
         out += "\n";
@@ -1099,6 +1162,12 @@ std::string ModuleHeader(const std::vector<Node>& roots, const std::vector<VarDe
     out += "#include <cstdint>\n\n";
     out += "namespace ImGuiMenu {\n\n";
     AppendStruct(out, vars, "State", "    ");
+    {
+        std::vector<const Node*> comps;
+        CollectComposites(roots, comps);
+        for (size_t i = 0; i < comps.size(); ++i)
+            out += "void Draw" + CompFuncName(*comps[i]) + "(State& s);\n";
+    }
     out += "void Draw(State& s);\n";
     if (st) out += "\n// 套用编辑器里调好的主题（实现在 .cpp 里）\nvoid ApplyTheme();\n";
     out += "\n";
@@ -1121,6 +1190,11 @@ std::string ModuleSource(const std::vector<Node>& roots, const std::vector<VarDe
     out += "namespace ImGuiMenu {\n\n";
     AppendComboArrays(out, vars);
     out += "State g_state;\n\n";
+    {
+        std::vector<const Node*> comps;
+        CollectComposites(roots, comps);
+        EmitCompositeBlock(out, comps, vars, true);
+    }
     if (st) {
         out += ThemeFunction(*st, "", false);
         out += "\n";

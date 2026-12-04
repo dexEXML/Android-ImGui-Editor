@@ -34,6 +34,12 @@ const Pair kTable[] = {
     {"导入", "Import"},
     {"素材", "Assets"},
     {"模板", "Templates"},
+    {"动画", "Anim"},
+    {"动画 ✓", "Anim ✓"},
+    {"动画演示", "Animation demo"},
+    {"封装", "Wrap"},
+    {"封装为组合控件", "Wrap as composite"},
+    {"解散组合", "Unwrap"},
     {"统计", "Stats"},
     {"统计 ✓", "Stats ✓"},
     {"控件", "Widgets"},
@@ -131,7 +137,7 @@ const char* kNodeNamesEn[NODE_TYPE_COUNT] = {
     "Group", "TextDisabled", "LabelText", "Image", "ImageButton", "ArrowButton",
     "InvisibleButton", "ColorButton", "CheckboxFlags", "MenuBar", "Menu", "MenuItem",
     "InputTextML", "InputTextHint", "Num2", "Num3", "Num4", "SliderAngle",
-    "Code", "Dummy", "NewLine", "AlignText",
+    "Code", "Dummy", "NewLine", "AlignText", "Composite",
 };
 }  // namespace
 

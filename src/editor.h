@@ -63,6 +63,7 @@ enum NodeType {
     NODE_DUMMY,           // Dummy（占位块）
     NODE_NEWLINE,         // NewLine
     NODE_ALIGN_TEXT,      // AlignTextToFramePadding
+    NODE_COMPOSITE,       // 组合控件：把若干节点打包，导出成独立函数
     NODE_TYPE_COUNT
 };
 
@@ -314,6 +315,10 @@ private:
     void DrawScenePopup();         // 场景管理（多页界面）
     void DrawAssetsPopup();        // 素材管理（assets 目录）
     void DrawTemplatePopup();      // 常见界面模板（登录框 / 设置页 / 工具栏 / 弹窗）
+    void DrawAnimDemo();           // 动画演示（淡入淡出 / 滑动展开 / 折叠头过渡）
+    int WrapSelectionAsComposite();   // 把选中的节点打包成组合控件，返回新节点 id
+    void UnwrapComposite(int id);     // 解散组合：子项放回转回普通节点
+    bool showAnim_ = false;
     void AddTemplate(int which);
     void DrawStatsOverlay(ImVec2 imMin, ImVec2 imSize);   // 预览右上角性能统计
     void CountStats(const std::vector<Node>& list, int depth,

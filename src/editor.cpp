@@ -78,6 +78,7 @@ const NodeTypeInfo kNodeTypes[NODE_TYPE_COUNT] = {
     /* DUMMY         */ {"占位块",   "Dummy",                   false, false},
     /* NEWLINE       */ {"换行",     "NewLine",                 false, false},
     /* ALIGN_TEXT    */ {"对齐文本", "AlignTextToFramePadding", false, false},
+    /* COMPOSITE     */ {"组合控件",   "自定义函数 DrawXxx()",   true,  false},
 };
 
 // ============================ 树操作 ============================
@@ -967,6 +968,18 @@ void Editor::RenderOneNode(Node& n) {
             ImVec2 cend = ImGui::GetCursorScreenPos();
             if (cend.y > cstart.y)
                 pickRects_.push_back(PickRect{n.id, cstart, ImVec2(cend.x, cend.y)});
+            break;
+        }
+
+        case NODE_COMPOSITE: {
+            // 预览里组合控件就是它包住的那批控件，导出才会拆成函数
+            ImGui::BeginGroup();
+            for (size_t i = 0; i < n.children.size(); ++i) RenderOneNode(n.children[i]);
+            ImGui::EndGroup();
+            ImVec2 cmin = ImGui::GetItemRectMin();
+            ImVec2 cmax = ImGui::GetItemRectMax();
+            if (cmax.x > cmin.x && cmax.y > cmin.y)
+                pickRects_.push_back(PickRect{n.id, cmin, cmax});
             break;
         }
 
