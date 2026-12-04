@@ -949,7 +949,7 @@ void Editor::DrawPropertyPanel() {
     // ---- 交互绑定：点这个控件干什么（导出时会生成对应语句）----
     {
         ImGui::Separator();
-        ImGui::TextDisabled(T("交互 · 点了干什么"));
+        ImGui::TextDisabled("%s", T("交互 · 点了干什么"));
         static const char* kActNames = "无\0切到场景\0变量 +1\0变量 -1\0切换窗口可见\0弹提示\0";
         int before = n->actType;
         int want = before;
@@ -982,7 +982,7 @@ void Editor::DrawPropertyPanel() {
     // ---- 每控件样式覆盖：只影响这一个控件，不动全局样式 ----
     {
         ImGui::Separator();
-        ImGui::TextDisabled(T("样式覆盖 · 只作用于本控件"));
+        ImGui::TextDisabled("%s", T("样式覆盖 · 只作用于本控件"));
         int oldFlags = n->styleFlags;
         int newFlags = oldFlags;
         bool changed = false;
@@ -1028,13 +1028,13 @@ void Editor::DrawPropertyPanel() {
             n->styleFlags = newFlags;
             TouchProject();
         }
-        if (n->styleFlags == 0) ImGui::TextDisabled(T("未覆盖 · 全走全局样式"));
+        if (n->styleFlags == 0) ImGui::TextDisabled("%s", T("未覆盖 · 全走全局样式"));
     }
 
     // ---- 锚点：贴在父容器的某个位置（自适应界面用）----
     {
         ImGui::Separator();
-        ImGui::TextDisabled(T("锚点 · 相对父容器"));
+        ImGui::TextDisabled("%s", T("锚点 · 相对父容器"));
         static const char* kAnchors = "跟随流式\0左上\0上中\0右上\0左中\0居中\0右中\0左下\0下中\0右下\0";
         int beforeA = n->anchor;
         int wantA = beforeA;
