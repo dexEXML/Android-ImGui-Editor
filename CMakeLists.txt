@@ -9,6 +9,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_library(imgui_editor SHARED
         src/main.cpp
+        src/diag.cpp
         src/editor.cpp
         src/editor_ui.cpp
         src/codegen.cpp
@@ -21,7 +22,7 @@ add_library(imgui_editor SHARED
         ${ANDROID_NDK}/sources/android/native_app_glue/android_native_app_glue.c
 )
 
-target_compile_definitions(imgui_editor PRIVATE IMGUI_IMPL_OPENGL_ES3)
+target_compile_definitions(imgui_editor PRIVATE IMGUI_IMPL_OPENGL_ES3 NDEBUG)
 
 target_include_directories(imgui_editor PRIVATE
         src

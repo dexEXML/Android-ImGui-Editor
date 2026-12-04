@@ -126,9 +126,10 @@ build_abi() {
         -DIMGUI_IMPL_OPENGL_ES3 \
         -I"$ROOT/src" -I"$ROOT/third_party/imgui" -I"$ROOT/third_party/imgui/backends" \
         -I"$glue" \
-        -u ANativeActivity_onCreate -static-libstdc++ \
+        -u ANativeActivity_onCreate -static-libstdc++ -DNDEBUG \
         -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 \
         "$ROOT/src/main.cpp" \
+        "$ROOT/src/diag.cpp" \
         "$ROOT/src/editor.cpp" \
         "$ROOT/src/editor_ui.cpp" \
         "$ROOT/src/codegen.cpp" \
@@ -191,13 +192,13 @@ fi
 if [ -f "$RESZIP" ]; then
     "$AAPT2" link -o "$APKDIR/base.apk" \
         --manifest "$PKGMAN" \
-        --version-code 3 --version-name 1.3 \
+        --version-code 4 --version-name 1.4 \
         -I "$ANDROID_JAR" \
         "$RESZIP" || die "链接 APK 失败"
 else
     "$AAPT2" link -o "$APKDIR/base.apk" \
         --manifest "$PKGMAN" \
-        --version-code 3 --version-name 1.3 \
+        --version-code 4 --version-name 1.4 \
         -I "$ANDROID_JAR" || die "链接 APK 失败"
 fi
 

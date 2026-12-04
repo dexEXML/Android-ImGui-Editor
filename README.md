@@ -101,6 +101,36 @@ Download the latest `ImGuiEditor.apk` from [Releases](../../releases) and instal
 
 ---
 
+## 排查闪退 / Troubleshooting Crashes
+
+**中文**
+
+App 会记录自己的启动过程，崩溃时连调用栈一起存下来：
+
+1. 工具栏第二行点 **「日志」** → 内容直接进剪贴板，粘贴发出来就行
+2. 或者用文件管理器打开 `Android/data/com.imgui.nativeeditor/files/`
+   - `java.log` —— Java 层有没有进来、系统版本、机型、内存页大小
+   - `boot.log` —— native 启动痕迹（EGL / ImGui / 字形图集 / 首帧）与崩溃回溯
+
+判断方法：
+- 两个文件都没有 → 卡在安装或 `.so` 加载（查 16 KB 页对齐、ABI）
+- 只有 `java.log` → 死在 native 入口，`dlopen` 或 `ANativeActivity_onCreate`
+- `boot.log` 停在哪一行 → 问题就在那一步之后
+
+**English**
+
+The app logs its own boot sequence and dumps a backtrace on crash:
+
+1. Tap **「日志」** on the toolbar — the dump goes straight to the clipboard
+2. Or browse `Android/data/com.imgui.nativeeditor/files/`
+   - `java.log` — did the Java layer start; SDK, model, page size
+   - `boot.log` — native boot trace (EGL / ImGui / font atlas / first frame) + crash backtrace
+
+How to read it:
+- Neither file exists → stuck before native load (check 16 KB alignment / ABI)
+- Only `java.log` → died at the native entry point
+- `boot.log` stops at line N → the fault is right after that step
+
 ## 已知事项 / Known Issues
 
 **中文**

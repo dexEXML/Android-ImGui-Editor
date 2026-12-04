@@ -1,5 +1,6 @@
 // editor_ui.cpp —— 编辑器界面、交互、导出
 #include "editor.h"
+#include "diag.h"
 
 #include <algorithm>
 #include <cmath>
@@ -279,6 +280,29 @@ void Editor::DrawToolbar() {
     if (ImGui::Button("字体", ImVec2(bw, 0))) showFont_ = true;
     ImGui::SameLine();
     if (ImGui::Button("导入", ImVec2(bw, 0))) showImport_ = true;
+
+    // 出问题时一键把启动痕迹 + 崩溃现场复制到剪贴板，不用连电脑抓 logcat
+    ImGui::SameLine();
+    if (ImGui::Button("日志", ImVec2(bw, 0))) {
+        std::string dump;
+        std::ifstream bin(DiagLogPath());
+        if (bin) { std::stringstream ss; ss << bin.rdbuf(); dump = ss.str(); }
+        std::string jp = std::string(DiagLogPath());
+        size_t slash = jp.rfind('/');
+        if (slash != std::string::npos) {
+            std::ifstream jin(jp.substr(0, slash) + "/java.log");
+            if (jin) {
+                std::stringstream ss2; ss2 << jin.rdbuf();
+                dump = "[device] " + ss2.str() + "\n" + dump;
+            }
+        }
+        if (dump.empty()) dump = "没有日志文件（native 可能根本没启动）";
+        JavaInputCopy(dump.c_str());
+        status_ = "启动日志已复制到剪贴板，直接粘贴发出去";
+        statusTime_ = 3.0f;
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("复制启动日志（font / EGL / 崩溃回溯）到剪贴板");
 
     ImGui::SameLine(0, 18);
     ImGui::TextDisabled("｜");
@@ -2111,7 +2135,10 @@ void Editor::CollectTextChars(std::string& out) const {
            "导出带变量点只会在预览里闪一下空着时显示下面的占位提示"
            "原样写进导出代码缩进自动对齐鼠标手指悬停时浮出的提示"
            "点属性面板写代码当前没有需要保存状态的控件"
-           "已向屏幕刷绿色块初始化完成工作目录字号图集缺字重建自选系统字体";
+           "已向屏幕刷绿色块初始化完成工作目录字号图集缺字重建自选系统字体"
+           // 诊断日志按钮
+           "日志启动痕迹崩溃现场复制到剪贴板直接粘贴发出去没有文件可能根本没"
+           "回溯堆栈异常信号设备型号页大小";
 }
 
 void Editor::NotifyFontChanged(const char* msg) {

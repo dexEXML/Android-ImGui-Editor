@@ -1,5 +1,6 @@
 // main.cpp —— NativeActivity 入口：EGL + ImGui 主上下文 + 编辑器主循环
 #include "editor.h"
+#include "diag.h"
 
 #include "imgui.h"
 #include "imgui_impl_android.h"
@@ -722,10 +723,15 @@ static bool InitEGL(struct android_app* app) {
 static void Init(struct android_app* app) {
     if (g_Initialized) return;
     g_App = app;
+    DiagTrace("Init: begin");
     InitJavaBridge(app);
+    DiagTrace("Init: java bridge ok");
     ANativeWindow_acquire(app->window);
 
+    DiagTrace("Init: EGL 初始化开始（%dx%d）", ANativeWindow_getWidth(app->window),
+              ANativeWindow_getHeight(app->window));
     if (!InitEGL(app)) {
+        DiagTrace("Init: EGL 初始化失败");
         // 失败时把半成品 EGL 对象清掉，方便主循环重试（否则第二次 Init 会踩到脏状态）
         if (g_EglDisplay != EGL_NO_DISPLAY) {
             eglMakeCurrent(g_EglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
@@ -755,8 +761,10 @@ static void Init(struct android_app* app) {
         }
     }
 
+    DiagTrace("Init: EGL ok");
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    DiagTrace("Init: ImGui context created");
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.LogFilename = nullptr;
@@ -797,16 +805,22 @@ static void Init(struct android_app* app) {
 
     // 构建字形图集：日志里能看到尺寸，失败/超限会自降字号重试
     // （图集超过 GL_MAX_TEXTURE_SIZE 时字体会全丢，屏幕上就只剩背景）
+    DiagTrace("Init: 构建字形图集（%dpx，预烘 %d 字符）", fontPx, (int)g_glyphExtra.size());
     BuildFontWithGuard(io, fontPx);
+    DiagTrace("Init: 字形图集完成 %dx%d", io.Fonts->TexWidth, io.Fonts->TexHeight);
 
     // 兜底：万一 android 后端没填，先给一个合法值，避免主循环被 DisplaySize 判断卡死
     io.DisplaySize = ImVec2((float)w, (float)h);
 
+    DiagTrace("Init: ImGui_ImplAndroid_Init ...");
     if (!ImGui_ImplAndroid_Init(app->window)) LOGE("Android 后端初始化失败");
+    DiagTrace("Init: ImGui_ImplOpenGL3_Init ...");
     if (!ImGui_ImplOpenGL3_Init("#version 300 es"))
         LOGE("OpenGL3 后端初始化失败（shader 大概率没编出来）");
+    DiagTrace("Init: GL 后端就绪，Editor::InitGL ...");
 
     g_Editor.InitGL(fontPx, uiScale);
+    DiagTrace("Init: Editor::InitGL 完成");
     g_Editor.SetPreviewSize(640, 400);
 
     std::string err;
@@ -815,7 +829,7 @@ static void Init(struct android_app* app) {
     }
 
     g_Initialized = true;
-    LOGI("初始化完成，工作目录：%s", g_Editor.workDir().c_str());
+    DiagTrace("Init: 完成，工作目录 %s", g_Editor.workDir().c_str());
 }
 
 static void Shutdown() {
@@ -940,8 +954,12 @@ static void MainLoopStep() {
 }
 
 void android_main(struct android_app* app) {
+    DiagInit(app);
+    DiagInstallCrashHandler();
+
     app->onAppCmd = handleAppCmd;
     app->onInputEvent = handleInputEvent;
+    DiagTrace("android_main: 进入主循环");
 
     while (true) {
         int out_events = 0;
@@ -975,13 +993,32 @@ void android_main(struct android_app* app) {
             static int s_retry = 0;
             if (s_retry < 5) {
                 ++s_retry;
-                LOGI("尝试初始化（第 %d 次）", s_retry);
-                Init(app);
+                DiagTrace("尝试初始化（第 %d 次）", s_retry);
+                try {
+                    Init(app);
+                } catch (const std::exception& e) {
+                    DiagTrace("Init 抛异常：%s", e.what());
+                } catch (...) {
+                    DiagTrace("Init 抛异常（未知类型）");
+                }
             } else {
                 usleep(20000);   // 彻底失败就降频，别把 CPU 占满
             }
         }
 
-        MainLoopStep();
+        if (g_Initialized) {
+            static bool s_firstFrame = true;
+            if (s_firstFrame) { DiagTrace("即将渲染第一帧"); }
+            try {
+                MainLoopStep();
+            } catch (const std::exception& e) {
+                DiagTrace("MainLoopStep 抛异常：%s", e.what());
+            } catch (...) {
+                DiagTrace("MainLoopStep 抛异常（未知类型）");
+            }
+            if (s_firstFrame) { s_firstFrame = false; DiagTrace("第一帧渲染完成"); }
+        } else {
+            MainLoopStep();
+        }
     }
 }

@@ -9,6 +9,7 @@ LOCAL_MODULE_FILENAME := libimgui_editor
 
 LOCAL_SRC_FILES := \
     src/main.cpp \
+    src/diag.cpp \
     src/editor.cpp \
     src/editor_ui.cpp \
     src/codegen.cpp \
@@ -27,7 +28,7 @@ LOCAL_C_INCLUDES := \
     $(LOCAL_PATH)/glue
 
 # IMGUI_IMPL_OPENGL_ES3：走 GLES3 后端（手机上必须有这个宏）
-LOCAL_CPPFLAGS := -std=c++17 -fexceptions -frtti -DIMGUI_IMPL_OPENGL_ES3 -O2
+LOCAL_CPPFLAGS := -std=c++17 -DNDEBUG -fexceptions -frtti -DIMGUI_IMPL_OPENGL_ES3 -O2
 
 LOCAL_LDLIBS := -landroid -lEGL -lGLESv3 -llog
 

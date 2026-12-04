@@ -84,13 +84,14 @@ say "编译 native_app_glue ..."
 $CC -c -O2 -I"$GLUE" "$GLUE/android_native_app_glue.c" -o "$OBJ/glue.o"
 
 say "编译并链接 lib${LIBNAME}.so（手机上大约 1~3 分钟）..."
-$CXX -shared -O2 -std=c++17 -fPIC \
+$CXX -shared -O2 -std=c++17 -fPIC -DNDEBUG \
     -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 \
     -DIMGUI_IMPL_OPENGL_ES3 \
     -I"$ROOT/src" -I"$ROOT/third_party/imgui" -I"$ROOT/third_party/imgui/backends" \
     -I"$GLUE" \
     -u ANativeActivity_onCreate \
     "$ROOT/src/main.cpp" \
+    "$ROOT/src/diag.cpp" \
     "$ROOT/src/editor.cpp" \
     "$ROOT/src/editor_ui.cpp" \
     "$ROOT/src/codegen.cpp" \

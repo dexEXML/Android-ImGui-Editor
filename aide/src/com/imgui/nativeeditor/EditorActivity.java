@@ -58,6 +58,30 @@ public class EditorActivity extends NativeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        // 启动痕迹：证明 Java 层进来了（native 的日志在 files/boot.log）
+        // 两个文件一起看，就能分清「死在 Java 之前」还是「死在 native 里」
+        try {
+            File dir = getExternalFilesDir(null);
+            if (dir == null) dir = getFilesDir();
+            File f = new File(dir, "java.log");
+            FileOutputStream fos = new FileOutputStream(f, false);
+            // 页大小用反射取（android.jar 是 API16 桩包，没有 android.system.Os）
+            long pageSize = 0;
+            try {
+                Class<?> osCls = Class.forName("android.system.Os");
+                Class<?> osConst = Class.forName("android.system.OsConstants");
+                int scPageSize = osConst.getField("_SC_PAGESIZE").getInt(null);
+                pageSize = (Long) osCls.getMethod("sysconf", int.class).invoke(null, scPageSize);
+            } catch (Throwable ignore) { }
+            String info = "onCreate sdk=" + Build.VERSION.SDK_INT
+                    + " release=" + Build.VERSION.RELEASE
+                    + " model=" + Build.MODEL
+                    + " pageSize=" + pageSize
+                    + "\n";
+            fos.write(info.getBytes("UTF-8"));
+            fos.close();
+        } catch (Throwable ignore) { }
+
         imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
         clip = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
 
