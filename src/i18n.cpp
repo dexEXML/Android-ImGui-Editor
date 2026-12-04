@@ -16,6 +16,17 @@ struct Pair {
 
 // 只收「界面壳」上的文案：按钮、标签、面板标题、提示
 const Pair kTable[] = {
+    {"文件", "File"},
+    {"插入", "Insert"},
+    {"资源", "Assets"},
+    {"视图", "View"},
+    {"编辑", "Edit"},
+    {"多选模式", "Multi-select"},
+    {"界面模板", "Templates"},
+    {"变量监视", "Watch"},
+    {"性能统计", "Stats"},
+    {"复制日志", "Copy log"},
+    {"画布", "Canvas"},
     {"新建", "New"},
     {"保存", "Save"},
     {"加载", "Load"},

@@ -211,47 +211,52 @@ void Editor::DrawToolbar() {
     // 横屏靠手点，按钮统一加高一点
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(st.FramePadding.x, st.FramePadding.y + 4.0f));
 
-    float bw = 96.0f;
+    const float bw = 78.0f;      // 菜单按钮统一宽度
+    const float gap = 10.0f;
 
-    // —— 第一行：工程 / 导出 / 历史 / 试玩 / 预览尺寸 ——
-    if (ImGui::Button(T("新建"), ImVec2(bw, 0))) NewProject();
-    ImGui::SameLine();
-    if (ImGui::Button(T("保存"), ImVec2(bw, 0))) {
-        std::string err;
-        if (!SaveProject(&err)) {
-            status_ = "保存失败：" + err;
-            statusTime_ = 3.0f;
+    // 菜单里改完状态再统一处理，避免在弹窗里直接开新的弹窗
+    static bool openExportPopup = false;
+
+    // ================= 第一行：文件 / 历史 / 模式 / 画布尺寸 =================
+    if (ImGui::Button(T("文件"), ImVec2(bw, 0))) ImGui::OpenPopup("##menu_file");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("新建 / 保存 / 加载 / 导出代码");
+    if (ImGui::BeginPopup("##menu_file")) {
+        if (ImGui::MenuItem(T("新建"))) NewProject();
+        if (ImGui::MenuItem(T("保存"))) {
+            std::string err;
+            if (!SaveProject(&err)) {
+                status_ = "保存失败：" + err;
+                statusTime_ = 3.0f;
+            }
         }
-    }
-    ImGui::SameLine();
-    if (ImGui::Button(T("加载"), ImVec2(bw, 0))) {
-        std::string err;
-        if (!LoadProject(&err)) {
-            status_ = "加载失败：" + err;
-            statusTime_ = 3.0f;
+        if (ImGui::MenuItem(T("加载"))) {
+            std::string err;
+            if (!LoadProject(&err)) {
+                status_ = "加载失败：" + err;
+                statusTime_ = 3.0f;
+            }
         }
-    }
-    ImGui::SameLine();
-    if (ImGui::Button(T("导出 C++"), ImVec2(140, 0))) {
-        exportKind_ = 0;
-        exportText_ = codegen::Snippet(roots_, &style_, &vars_);
-        exportPath_.clear();
-        ImGui::OpenPopup("导出 C++ 代码");
+        ImGui::Separator();
+        if (ImGui::MenuItem(T("导出 C++"))) {
+            exportKind_ = 0;
+            exportText_ = codegen::Snippet(roots_, &style_, &vars_);
+            exportPath_.clear();
+            openExportPopup = true;
+        }
+        ImGui::EndPopup();
     }
 
-    ImGui::SameLine(0, 18);
-    ImGui::TextDisabled("｜");
-    ImGui::SameLine(0, 18);
+    ImGui::SameLine(0, gap);
     ImGui::BeginDisabled(undoStack_.empty());
     if (ImGui::Button(T("撤销"), ImVec2(bw, 0))) DoUndo();
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    ImGui::SameLine(0, 4.0f);
     ImGui::BeginDisabled(redoStack_.empty());
     if (ImGui::Button(T("重做"), ImVec2(bw, 0))) DoRedo();
     ImGui::EndDisabled();
 
-    // 试玩开关：按钮颜色本身就是状态，不用再去看别的文字
-    ImGui::SameLine(0, 18);
+    // 试玩开关：按钮颜色本身就是状态
+    ImGui::SameLine(0, 16.0f);
     {
         ImVec4 cOn = ImVec4(0.76f, 0.45f, 0.10f, 1.0f);
         ImVec4 cOff = ImVec4(0.16f, 0.38f, 0.30f, 1.0f);
@@ -261,7 +266,7 @@ void Editor::DrawToolbar() {
                               ImVec4(c.x * 1.20f, c.y * 1.20f, c.z * 1.20f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive,
                               ImVec4(c.x * 0.82f, c.y * 0.82f, c.z * 0.82f, 1.0f));
-        if (ImGui::Button(playMode_ ? T("• 试玩中") : T("• 编辑中"), ImVec2(136, 0))) {
+        if (ImGui::Button(playMode_ ? T("• 试玩中") : T("• 编辑中"), ImVec2(124, 0))) {
             playMode_ = !playMode_;
             status_ = playMode_ ? "试玩：画布锁定，触摸直接给控件" : "编辑：可拖动、可点选";
             statusTime_ = 1.6f;
@@ -272,77 +277,124 @@ void Editor::DrawToolbar() {
         ImGui::SetTooltip(playMode_ ? "点一下回到编辑模式"
                                     : "点一下进入试玩：触摸直接操作预览里的控件");
 
-    ImGui::SameLine(0, 18);
-    ImGui::TextDisabled("｜");
-    ImGui::SameLine(0, 18);
-    ImGui::TextDisabled("%s", T("预览"));
-    ImGui::SameLine(0, 8);
-    ImGui::SetNextItemWidth(150);
+    ImGui::SameLine(0, 16.0f);
+    ImGui::SetNextItemWidth(120);
     static int sizeSel = 0;
     if (ImGui::Combo("##previewsize", &sizeSel, "640×400\0" "800×480\0" "960×540\0")) {
         if (sizeSel == 0) SetPreviewSize(640, 400);
         else if (sizeSel == 1) SetPreviewSize(800, 480);
         else SetPreviewSize(960, 540);
     }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("画布逻辑尺寸（和最终运行一致）");
 
-    ImGui::SameLine(0, 18);
+    ImGui::SameLine(0, 16.0f);
     if (!dirty_) {
         ImGui::TextDisabled("%s", T("已保存"));
     } else {
         ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.30f, 1.0f), "%s", T("未保存改动"));
     }
 
-    // —— 第二行：低频开关全收在这儿 ——
-    if (ImGui::Button(kbMode_ == 0 ? T("输入法 · 系统") : T("输入法 · 内置"), ImVec2(180, 0)))
-        kbMode_ = (kbMode_ == 0) ? 1 : 0;
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(kbMode_ == 0 ? "点输入框弹手机键盘，中文随便打"
-                                       : "内置自绘键盘：英文全键盘 + 240 个常用字词");
-    ImGui::SameLine();
-    if (ImGui::Button(T("样式"), ImVec2(bw, 0))) showStyle_ = true;
-    ImGui::SameLine();
-    if (ImGui::Button(T("字体"), ImVec2(bw, 0))) showFont_ = true;
-    ImGui::SameLine();
-    if (ImGui::Button(T("导入"), ImVec2(bw, 0))) showImport_ = true;
-    ImGui::SameLine();
-    if (ImGui::Button(uiEnglish_ ? "中文" : "EN", ImVec2(64, 0))) {
-        uiEnglish_ = !uiEnglish_;
-        SetUiEnglish(uiEnglish_);
-        // 记在工程目录，重开也记得
-        if (!workDir_.empty()) {
-            std::ofstream lf((workDir_ + "/ui.lang").c_str(), std::ios::trunc);
-            if (lf) lf << (uiEnglish_ ? "en" : "zh");
-        }
-        status_ = uiEnglish_ ? "Switched to English" : "已切回中文";
-        statusTime_ = 1.8f;
+    // ================= 第二行：插入 / 资源 / 视图 / 编辑 =================
+    if (ImGui::Button(T("插入"), ImVec2(bw, 0))) ImGui::OpenPopup("##menu_insert");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("界面模板：登录框 / 设置页 / 工具栏 / 弹窗");
+    if (ImGui::BeginPopup("##menu_insert")) {
+        ImGui::TextDisabled("%s", T("界面模板"));
+        if (ImGui::MenuItem("登录框")) AddTemplate(0);
+        if (ImGui::MenuItem("设置页")) AddTemplate(1);
+        if (ImGui::MenuItem("工具栏")) AddTemplate(2);
+        if (ImGui::MenuItem("消息弹窗")) AddTemplate(3);
+        ImGui::EndPopup();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip(uiEnglish_ ? "Switch to 中文" : "Switch to English");
-    ImGui::SameLine();
-    if (ImGui::Button(T("模板"), ImVec2(bw, 0))) showTemplates_ = true;
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("常见界面骨架：登录框 / 设置页 / 工具栏 / 消息弹窗");
-    ImGui::SameLine();
-    if (ImGui::Button(T("素材"), ImVec2(bw, 0))) {
-        showAssets_ = true;
-        ScanAssets();
-    }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("工程素材：图片等，放在工程目录 assets/ 下");
-    ImGui::SameLine();
+
+    ImGui::SameLine(0, gap);
     {
-        // 变量数是这版最该被看见的信息，直接写在按钮上
+        char res[48];
+        std::snprintf(res, sizeof(res), "%s %d", T("资源"), (int)vars_.size());
+        if (ImGui::Button(res, ImVec2(bw + 16.0f, 0))) ImGui::OpenPopup("##menu_res");
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("变量 / 场景 / 素材 / 字体 / 样式 / 导入");
+    if (ImGui::BeginPopup("##menu_res")) {
         char vb[48];
-        std::snprintf(vb, sizeof(vb), "变量 %d", (int)vars_.size());
-        if (ImGui::Button(vb, ImVec2(bw, 0))) showVars_ = true;
+        std::snprintf(vb, sizeof(vb), "%s  (%d)", T("变量表"), (int)vars_.size());
+        if (ImGui::MenuItem(vb)) showVars_ = true;
+        char sb2[64];
+        std::snprintf(sb2, sizeof(sb2), "%s  %d/%d", T("场景"),
+                      activeScene_ + 1, (int)(scenes_.empty() ? 1 : scenes_.size()));
+        if (ImGui::MenuItem(sb2)) showScenes_ = true;
+        if (ImGui::MenuItem(T("素材"))) {
+            showAssets_ = true;
+            ScanAssets();
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem(T("字体"))) showFont_ = true;
+        if (ImGui::MenuItem(T("样式"))) showStyle_ = true;
+        if (ImGui::MenuItem(T("导入"))) showImport_ = true;
+        ImGui::EndPopup();
     }
-    ImGui::SameLine();
+
+    ImGui::SameLine(0, gap);
+    if (ImGui::Button(T("视图"), ImVec2(bw, 0))) ImGui::OpenPopup("##menu_view");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("检查器 / 监视 / 统计 / 动画 / 输入法 / 语言 / 日志");
+    if (ImGui::BeginPopup("##menu_view")) {
+        ImGui::MenuItem(T("检查器"), nullptr, &showInspector_);
+        ImGui::MenuItem(T("变量监视"), nullptr, &showVarMonitor_);
+        ImGui::MenuItem(T("性能统计"), nullptr, &showStats_);
+        ImGui::MenuItem(T("动画演示"), nullptr, &showAnim_);
+        ImGui::Separator();
+        if (ImGui::MenuItem(kbMode_ == 0 ? T("输入法 · 系统") : T("输入法 · 内置"))) {
+            kbMode_ = (kbMode_ == 0) ? 1 : 0;
+            status_ = kbMode_ == 0 ? "输入法：系统键盘" : "输入法：内置键盘";
+            statusTime_ = 1.6f;
+        }
+        if (ImGui::MenuItem(uiEnglish_ ? "中文" : "EN")) {
+            uiEnglish_ = !uiEnglish_;
+            SetUiEnglish(uiEnglish_);
+            if (!workDir_.empty()) {
+                std::ofstream lf((workDir_ + "/ui.lang").c_str(), std::ios::trunc);
+                if (lf) lf << (uiEnglish_ ? "en" : "zh");
+            }
+            status_ = uiEnglish_ ? "Switched to English" : "已切回中文";
+            statusTime_ = 1.8f;
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem(T("复制日志"))) {
+            std::string dump;
+            std::ifstream bin(DiagLogPath());
+            if (bin) { std::stringstream ss; ss << bin.rdbuf(); dump = ss.str(); }
+            std::string jp = std::string(DiagLogPath());
+            size_t slash = jp.rfind('/');
+            if (slash != std::string::npos) {
+                std::ifstream jin(jp.substr(0, slash) + "/java.log");
+                if (jin) {
+                    std::stringstream ss2; ss2 << jin.rdbuf();
+                    dump = "[device] " + ss2.str() + "\n" + dump;
+                }
+            }
+            if (dump.empty()) dump = "没有日志文件（native 可能根本没启动）";
+            JavaInputCopy(dump.c_str());
+            status_ = "启动日志已复制到剪贴板，直接粘贴发出去";
+            statusTime_ = 3.0f;
+        }
+        ImGui::EndPopup();
+    }
+
+    ImGui::SameLine(0, gap);
     {
-        ImVec4 on = ImVec4(0.20f, 0.42f, 0.66f, 1.0f);
-        if (multiSel_) ImGui::PushStyleColor(ImGuiCol_Button, on);
-        char mb[40];
-        std::snprintf(mb, sizeof(mb), multiSel_ ? "多选 %d" : T("多选"), (int)selIds_.size());
-        if (ImGui::Button(mb, ImVec2(bw, 0))) {
-            multiSel_ = !multiSel_;
+        if (multiSel_) {
+            char mb[40];
+            std::snprintf(mb, sizeof(mb), "%s %d", T("多选"), (int)selIds_.size());
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.42f, 0.66f, 1.0f));
+            if (ImGui::Button(mb, ImVec2(bw + 20.0f, 0))) ImGui::OpenPopup("##menu_edit");
+            ImGui::PopStyleColor();
+        } else {
+            if (ImGui::Button(T("编辑"), ImVec2(bw, 0))) ImGui::OpenPopup("##menu_edit");
+        }
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("多选 / 复制 / 删除 / 解散组合");
+    if (ImGui::BeginPopup("##menu_edit")) {
+        bool ms = multiSel_;
+        if (ImGui::MenuItem(T("多选模式"), "M", &ms)) {
+            multiSel_ = ms;
             if (!multiSel_) {
                 int keep = selectedId_;
                 selIds_.clear();
@@ -351,49 +403,25 @@ void Editor::DrawToolbar() {
             status_ = multiSel_ ? "多选：轻点控件加选 / 再点取消" : "已退出多选";
             statusTime_ = 1.8f;
         }
-        if (multiSel_) ImGui::PopStyleColor();
+        ImGui::Separator();
+        if (ImGui::MenuItem(T("复制"))) DuplicateSelected();
+        if (ImGui::MenuItem(T("删除"))) DeleteSelected();
+        if (ImGui::MenuItem(T("封装为组合控件"))) WrapSelectionAsComposite();
+        ImGui::EndPopup();
     }
-    ImGui::SameLine();
-    {
-        char sb2[64];
-        std::snprintf(sb2, sizeof(sb2), "场景 %d/%d", activeScene_ + 1, (int)(scenes_.empty() ? 1 : scenes_.size()));
-        if (ImGui::Button(sb2, ImVec2(bw + 24.0f, 0))) showScenes_ = true;
-    }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("一个工程可以有多页界面：主菜单、设置页 …");
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("变量表：声明变量并绑定到控件，导出的代码会用它");
 
-    // 出问题时一键把启动痕迹 + 崩溃现场复制到剪贴板，不用连电脑抓 logcat
-    ImGui::SameLine();
-    if (ImGui::Button(T("日志"), ImVec2(bw, 0))) {
-        std::string dump;
-        std::ifstream bin(DiagLogPath());
-        if (bin) { std::stringstream ss; ss << bin.rdbuf(); dump = ss.str(); }
-        std::string jp = std::string(DiagLogPath());
-        size_t slash = jp.rfind('/');
-        if (slash != std::string::npos) {
-            std::ifstream jin(jp.substr(0, slash) + "/java.log");
-            if (jin) {
-                std::stringstream ss2; ss2 << jin.rdbuf();
-                dump = "[device] " + ss2.str() + "\n" + dump;
-            }
-        }
-        if (dump.empty()) dump = "没有日志文件（native 可能根本没启动）";
-        JavaInputCopy(dump.c_str());
-        status_ = "启动日志已复制到剪贴板，直接粘贴发出去";
-        statusTime_ = 3.0f;
-    }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("复制启动日志（font / EGL / 崩溃回溯）到剪贴板");
-
-    ImGui::SameLine(0, 18);
-    ImGui::TextDisabled("｜");
-    ImGui::SameLine(0, 18);
-    ImGui::TextDisabled("选中容器后，新加的控件会进到容器里");
+    ImGui::SameLine(0, 18.0f);
+    ImGui::TextDisabled("选中容器 → 新控件进容器");
 
     ImGui::PopStyleVar();
+
+    // 菜单里点了导出：等这一帧的弹窗都关掉再开，避免嵌套
+    if (openExportPopup) {
+        openExportPopup = false;
+        ImGui::OpenPopup("导出 C++ 代码");
+    }
 }
+
 
 // ============================ 左：组件库 ============================
 static bool ContainsNoCase(const std::string& hay, const std::string& needle) {
@@ -547,19 +575,13 @@ void Editor::DrawPreviewPanel() {
         if (previewZoom_ > 4.0f) previewZoom_ = 4.0f;
     }
     ImGui::SameLine();
-    if (ImGui::SmallButton(showInspector_ ? T("检查器 ✓") : T("检查器"))) showInspector_ = !showInspector_;
-    ImGui::SameLine();
-    if (ImGui::SmallButton(showVarMonitor_ ? T("监视 ✓") : T("监视"))) showVarMonitor_ = !showVarMonitor_;
-    ImGui::SameLine();
-    if (ImGui::SmallButton(showStats_ ? T("统计 ✓") : T("统计"))) showStats_ = !showStats_;
-    ImGui::SameLine();
-    if (ImGui::SmallButton(showAnim_ ? T("动画 ✓") : T("动画"))) showAnim_ = !showAnim_;
-    ImGui::SameLine();
     if (ImGui::SmallButton(T("复位"))) {
         previewZoom_ = 1.0f;
         previewPanX_ = 0.0f;
         previewPanY_ = 0.0f;
     }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("缩放与平移复位");
+    // 检查器 / 监视 / 统计 / 动画 都收进工具栏的「视图」菜单，预览头只留缩放
 
     ImVec2 avail = ImGui::GetContentRegionAvail();
     if (avail.x < 40.0f || avail.y < 40.0f) return;
@@ -2776,7 +2798,8 @@ void Editor::CollectTextChars(std::string& out) const {
            "这几行会一起动作推走看到得这么写能得到什么效果参照没有系统靠时间插值"
            "自己算复制示范代码贴到绘制里就能动前两种是演示界面不会同已经出去副本"
            "注意后改动步到函名只保留字母数字下划线处调用"
-           "子项自动排列垂直水平网格每行个放不下会溢出容器";
+           "子项自动排列垂直水平网格每行个放不下会溢出容器"
+           "文件插入资源视图编辑多选模式界面模板变量监视性能统计复制日志画布箭头";
 }
 
 void Editor::NotifyFontChanged(const char* msg) {
