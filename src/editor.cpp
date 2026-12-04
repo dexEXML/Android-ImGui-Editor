@@ -206,6 +206,7 @@ static void WriteNode(std::ofstream& f, const Node& n) {
       << (n.noScrollbar ? 1 : 0) << " " << (n.autoResize ? 1 : 0) << " "
       << (n.disabled ? 1 : 0) << "\n";
     f << "a " << n.alpha << " " << n.aux << "\n";
+    f << "L " << n.layout << "\n";
     f << "V " << n.vec[0] << " " << n.vec[1] << " " << n.vec[2] << " " << n.vec[3] << "\n";
     f << "u " << EscapeField(n.tip) << "\n";
     f << "e " << EscapeField(n.extra) << "\n";
@@ -285,6 +286,9 @@ static Node ReadNode(std::istream& in) {
             n.noScrollbar = (c != 0);
             n.autoResize = (d != 0);
             n.disabled = (e != 0);
+        } else if (key == "L") {
+            ls >> n.layout;
+            if (n.layout < 0 || n.layout > 2) n.layout = 0;
         } else if (key == "a") {
             ls >> n.alpha >> n.aux;
             if (n.alpha < 0.0f) n.alpha = 0.0f;
@@ -568,6 +572,18 @@ static void EditHintBox(ImVec2 a, ImVec2 b, const char* caption) {
         dl->AddText(ImVec2(a.x + 4.0f, a.y + 2.0f), IM_COL32(140, 162, 196, 220), caption);
 }
 
+void Editor::RenderChildList(const Node& n) {
+    int cols = n.cols > 0 ? n.cols : 2;
+    for (size_t i = 0; i < n.children.size(); ++i) {
+        if (n.layout == 1 && i > 0) {
+            ImGui::SameLine();
+        } else if (n.layout == 2 && i > 0 && (int)i % cols != 0) {
+            ImGui::SameLine();
+        }
+        RenderOneNode(const_cast<Node&>(n.children[i]));
+    }
+}
+
 void Editor::RenderOneNode(Node& n) {
     ImGui::PushID(n.id);
     if (n.disabled) ImGui::BeginDisabled();
@@ -633,9 +649,7 @@ void Editor::RenderOneNode(Node& n) {
 
             pickRects_.push_back(PickRect{n.id, wpos, ImVec2(wpos.x + wsz.x, wpos.y + wsz.y)});
 
-            for (size_t i = 0; i < n.children.size(); ++i) {
-                RenderOneNode(n.children[i]);
-            }
+            RenderChildList(n);
             ImGui::End();
             break;
         }
@@ -746,18 +760,14 @@ void Editor::RenderOneNode(Node& n) {
 
         case NODE_HEADER: {
             if (ImGui::CollapsingHeader(labelId.c_str())) {
-                for (size_t i = 0; i < n.children.size(); ++i) {
-                    RenderOneNode(n.children[i]);
-                }
+                RenderChildList(n);
             }
             break;
         }
 
         case NODE_INDENT: {
             ImGui::Indent();
-            for (size_t i = 0; i < n.children.size(); ++i) {
-                RenderOneNode(n.children[i]);
-            }
+            RenderChildList(n);
             ImGui::Unindent();
             break;
         }
@@ -815,9 +825,7 @@ void Editor::RenderOneNode(Node& n) {
             bool open = ImGui::TreeNodeEx(labelId.c_str(), f);
             n.collapsed = !open;
             if (open) {
-                for (size_t i = 0; i < n.children.size(); ++i) {
-                    RenderOneNode(n.children[i]);
-                }
+                RenderChildList(n);
                 ImGui::TreePop();
             }
             ImVec2 tend = ImGui::GetCursorScreenPos();
@@ -959,7 +967,7 @@ void Editor::RenderOneNode(Node& n) {
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, bg);
             }
             if (ImGui::BeginChild(cid.c_str(), sz, ImGuiChildFlags_Border)) {
-                for (size_t i = 0; i < n.children.size(); ++i) RenderOneNode(n.children[i]);
+                RenderChildList(n);
                 ImGui::EndChild();
             } else {
                 ImGui::EndChild();
@@ -974,7 +982,7 @@ void Editor::RenderOneNode(Node& n) {
         case NODE_COMPOSITE: {
             // 预览里组合控件就是它包住的那批控件，导出才会拆成函数
             ImGui::BeginGroup();
-            for (size_t i = 0; i < n.children.size(); ++i) RenderOneNode(n.children[i]);
+            RenderChildList(n);
             ImGui::EndGroup();
             ImVec2 cmin = ImGui::GetItemRectMin();
             ImVec2 cmax = ImGui::GetItemRectMax();
@@ -985,7 +993,7 @@ void Editor::RenderOneNode(Node& n) {
 
         case NODE_GROUP: {
             ImGui::BeginGroup();
-            for (size_t i = 0; i < n.children.size(); ++i) RenderOneNode(n.children[i]);
+            RenderChildList(n);
             ImGui::EndGroup();
             ImVec2 gmin = ImGui::GetItemRectMin();
             ImVec2 gmax = ImGui::GetItemRectMax();

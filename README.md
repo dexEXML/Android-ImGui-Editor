@@ -61,6 +61,7 @@ A drag-and-drop visual editor for Dear ImGui running on Android, built with **ND
 - **性能统计**：预览右上角浮层显示控件数、容器数、实时帧率、最大嵌套深度，嵌套过深会标黄提示
 - **导出自动声明变量**：需要保存状态的控件一律进结构体，已绑定变量直接复用，未绑定的按类型命名（`chk_7` / `sld_17` / `hint_3`），导出弹窗里直接报个数
 - **组合控件**：选中一批控件点「封装」，打包成一个节点，导出时切成独立的 `DrawXxx()` 函数，别处只留一行调用；可解散还原，组合里能再套组合
+- **容器自动排列**：窗口 / 子区域 / 分组 / 折叠头 / 树节点的子项可选垂直、水平（自动 SameLine）、网格（每行 N 个），预览和导出代码完全一致
 - **动画演示**：淡入淡出、滑动展开/收起、CollapsingHeader 过渡三种效果现场看，附一段可复制的插值示范代码（ImGui 本身没有动画系统，导出的界面要动得自己补时间插值）
 
 **English**
@@ -95,6 +96,7 @@ A drag-and-drop visual editor for Dear ImGui running on Android, built with **ND
 - **Performance overlay**: widget count, container count, live FPS and max nesting depth in the preview corner, with a warning when nesting gets deep
 - **Auto-declared state**: every stateful widget lands in the generated struct — bound variables are reused, unbound ones are named by type (`chk_7`, `sld_17`, `hint_3`), and the export dialog shows the count
 - **Composite widgets**: select a batch and hit "Wrap" — it becomes one node that exports as a standalone `DrawXxx()` function, with a single call line elsewhere; unwrappable, and composites can nest
+- **Container layout**: children of windows / child regions / groups / collapsing headers / tree nodes can flow vertically, horizontally (auto `SameLine`) or in a grid (N per row) — preview and exported code match exactly
 - **Animation demo**: fade, slide open/close and the CollapsingHeader transition played live, plus copyable interpolation sample code (ImGui has no animation system — exported UI needs its own time-based lerp)
 
 ---

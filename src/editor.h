@@ -150,6 +150,9 @@ struct Node {
     std::string extra;           // 第二文本：LabelText 的值 / InputText 的提示 / 代码行正文
     std::string bindVarName;     // 绑定的变量名（空 = 不绑定，导出时按 label 自动生成）
 
+    // 容器内子项的排列方式：0=垂直（ImGui 默认） 1=水平 2=网格（每行 cols 个）
+    int layout = 0;
+
     // 内部标记
     bool applySizeOnce = true;           // 属性面板改过尺寸 → 预览里强制套用一次
     bool collapsed = false;              // 折叠头在预览里的展开状态
@@ -290,6 +293,7 @@ private:
     void EnsurePreviewTarget(int w, int h);
     void RenderPreviewPass(float dt);
     void RenderNodesIntoPreview(std::vector<Node>& list);
+    void RenderChildList(const Node& n);   // 按 n.layout 排子项（垂直 / 水平 / 网格）
     void RenderOneNode(Node& n);
 
     // ---- 编辑器界面 ----

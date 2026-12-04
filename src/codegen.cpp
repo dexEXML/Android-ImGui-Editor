@@ -367,6 +367,25 @@ void CollectComposites(const std::vector<Node>& list, std::vector<const Node*>& 
 }
 
 void EmitNode(std::string& out, const Node& n, int indent, const std::vector<Var>& vars,
+              const std::string& stateVar);
+
+// 按容器设的排列方式输出子项：0=垂直 1=水平(SameLine) 2=网格(每行 cols 个)
+void EmitChildren(std::string& out, const Node& n, int indent, const std::vector<Var>& vars,
+                  const std::string& stateVar) {
+    std::string p;
+    for (int i = 0; i < indent; ++i) p += "    ";
+    int cols = n.cols > 0 ? n.cols : 2;
+    for (size_t i = 0; i < n.children.size(); ++i) {
+        if (n.layout == 1 && i > 0) {
+            out += p + "ImGui::SameLine();\n";
+        } else if (n.layout == 2 && i > 0 && (int)i % cols != 0) {
+            out += p + "ImGui::SameLine();\n";
+        }
+        EmitNode(out, n.children[i], indent, vars, stateVar);
+    }
+}
+
+void EmitNode(std::string& out, const Node& n, int indent, const std::vector<Var>& vars,
               const std::string& stateVar) {
     std::string p;
     for (int i = 0; i < indent; ++i) p += "    ";
@@ -391,9 +410,7 @@ void EmitNode(std::string& out, const Node& n, int indent, const std::vector<Var
             else            out += "nullptr";
             if (!flags.empty()) out += ", " + flags;
             out += ");\n";
-            for (size_t i = 0; i < n.children.size(); ++i) {
-                EmitNode(out, n.children[i], indent + 1, vars, stateVar);
-            }
+            EmitChildren(out, n, indent + 1, vars, stateVar);
             out += p + "ImGui::End();\n";
             break;
         }
@@ -467,17 +484,13 @@ void EmitNode(std::string& out, const Node& n, int indent, const std::vector<Var
 
         case NODE_HEADER:
             out += p + "if (ImGui::CollapsingHeader(\"" + labelId + "\")) {\n";
-            for (size_t i = 0; i < n.children.size(); ++i) {
-                EmitNode(out, n.children[i], indent + 1, vars, stateVar);
-            }
+            EmitChildren(out, n, indent + 1, vars, stateVar);
             out += p + "}\n";
             break;
 
         case NODE_INDENT:
             out += p + "ImGui::Indent();\n";
-            for (size_t i = 0; i < n.children.size(); ++i) {
-                EmitNode(out, n.children[i], indent + 1, vars, stateVar);
-            }
+            EmitChildren(out, n, indent + 1, vars, stateVar);
             out += p + "ImGui::Unindent();\n";
             break;
 
@@ -521,9 +534,7 @@ void EmitNode(std::string& out, const Node& n, int indent, const std::vector<Var
 
         case NODE_TREE:
             out += p + "if (ImGui::TreeNode(\"" + labelId + "\")) {\n";
-            for (size_t i = 0; i < n.children.size(); ++i) {
-                EmitNode(out, n.children[i], indent + 1, vars, stateVar);
-            }
+            EmitChildren(out, n, indent + 1, vars, stateVar);
             out += p + "    ImGui::TreePop();\n";
             out += p + "}\n";
             break;
@@ -632,8 +643,7 @@ void EmitNode(std::string& out, const Node& n, int indent, const std::vector<Var
             }
             out += p + "ImGui::BeginChild(\"child##" + std::to_string(n.id) + "\", ImVec2(" +
                    Num(n.width) + "f, " + Num(n.height) + "f), ImGuiChildFlags_Borders);\n";
-            for (size_t i = 0; i < n.children.size(); ++i)
-                EmitNode(out, n.children[i], indent + 1, vars, stateVar);
+            EmitChildren(out, n, indent + 1, vars, stateVar);
             out += p + "ImGui::EndChild();\n";
             if (dim) out += p + "ImGui::PopStyleColor();\n";
             break;
@@ -647,8 +657,7 @@ void EmitNode(std::string& out, const Node& n, int indent, const std::vector<Var
 
         case NODE_GROUP:
             out += p + "ImGui::BeginGroup();\n";
-            for (size_t i = 0; i < n.children.size(); ++i)
-                EmitNode(out, n.children[i], indent + 1, vars, stateVar);
+            EmitChildren(out, n, indent + 1, vars, stateVar);
             out += p + "ImGui::EndGroup();\n";
             break;
 
@@ -837,9 +846,7 @@ void EmitCompositeBlock(std::string& out, const std::vector<const Node*>& comps,
         const Node& n = *comps[i];
         if (module) out += "void Draw" + CompFuncName(n) + "(State& s) {\n";
         else        out += "static void Draw" + CompFuncName(n) + "() {\n";
-        for (size_t k = 0; k < n.children.size(); ++k) {
-            EmitNode(out, n.children[k], 1, vars, module ? "s" : "g");
-        }
+        EmitChildren(out, n, 1, vars, module ? "s" : "g");
         out += "}\n\n";
     }
 }

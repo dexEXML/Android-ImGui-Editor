@@ -909,6 +909,35 @@ void Editor::DrawPropertyPanel() {
         ImGui::TextDisabled("导出时其它地方只留一行 DrawXxx() 调用");
     }
 
+    // 容器：子项排列方式（影响预览和导出代码，两边一致）
+    if (kNodeTypes[n->type].container) {
+        ImGui::Separator();
+        ImGui::TextDisabled("子项自动排列");
+        int before = n->layout;
+        int want = before;
+        if (ImGui::RadioButton(T("垂直"), before == 0)) want = 0;
+        ImGui::SameLine();
+        if (ImGui::RadioButton(T("水平"), before == 1)) want = 1;
+        ImGui::SameLine();
+        if (ImGui::RadioButton(T("网格"), before == 2)) want = 2;
+        if (want != before) {
+            // PushUndo 抓的是「当前」树，所以先还原再提交，撤销回去才是原样
+            n->layout = before;
+            PushUndo();
+            n->layout = want;
+            TouchProject();
+        }
+        if (n->layout == 2) {
+            ImGui::SetNextItemWidth(150.0f);
+            if (ImGui::DragInt("##gridcols", &n->cols, 0.1f, 1, 8, "每行 %d 个")) {
+                if (n->cols < 1) n->cols = 1;
+                TouchProject();
+            }
+        }
+        if (n->layout == 1)
+            ImGui::TextDisabled("水平：子项之间自动插 SameLine，放不下会溢出容器");
+    }
+
     // 容器节点：一键把子项圈进多选，接着就能批量改
     if (kNodeTypes[n->type].container && !n->children.empty()) {
         ImGui::Separator();
@@ -2746,7 +2775,8 @@ void Editor::CollectTextChars(std::string& out) const {
            "两秒来回目标高度按逼近自动裁掉溢出部分提示条被裁切的内容区域"
            "这几行会一起动作推走看到得这么写能得到什么效果参照没有系统靠时间插值"
            "自己算复制示范代码贴到绘制里就能动前两种是演示界面不会同已经出去副本"
-           "注意后改动步到函名只保留字母数字下划线处调用";
+           "注意后改动步到函名只保留字母数字下划线处调用"
+           "子项自动排列垂直水平网格每行个放不下会溢出容器";
 }
 
 void Editor::NotifyFontChanged(const char* msg) {
