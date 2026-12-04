@@ -26,6 +26,7 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
@@ -135,6 +136,7 @@ public class EditorActivity extends NativeActivity {
         }
 
         goImmersive();
+        installImmersiveKeeper();
     }
 
     // ================= 沉浸模式（隐藏状态栏 + 导航栏，像游戏那样）=================
@@ -172,6 +174,57 @@ public class EditorActivity extends NativeActivity {
                     | 0x00000400   // LAYOUT_FULLSCREEN
                     | 0x00000200); // LAYOUT_HIDE_NAVIGATION
         } catch (Throwable ignored) { }
+    }
+
+    // 有些设备在键盘起落、分屏、手势条切换后不会自己回到沉浸模式，
+    // 这里挂一个全局布局监听：只要发现系统栏露出来，延时一点再压回去。
+    private boolean immersivePending = false;
+    private long lastImmersivePoke = 0L;
+
+    private boolean systemBarsVisible() {
+        try {
+            View decor = getWindow().getDecorView();
+            if (Build.VERSION.SDK_INT >= 23) {
+                Object insets = View.class.getMethod("getRootWindowInsets").invoke(decor);
+                if (insets != null) {
+                    // navigationBars = 0x2，statusBars = 0x1
+                    Object vis = insets.getClass().getMethod("isVisible", int.class)
+                                       .invoke(insets, 0x00000003);
+                    if (vis instanceof Boolean && ((Boolean) vis).booleanValue()) return true;
+                }
+            }
+        } catch (Throwable ignored) { }
+        // 兜底：看 HIDE_NAVIGATION 这个 flag 有没有被系统清掉
+        try {
+            return (getWindow().getDecorView().getSystemUiVisibility() & 0x00000002) == 0;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private void installImmersiveKeeper() {
+        try {
+            final View decor = getWindow().getDecorView();
+            decor.getViewTreeObserver().addOnGlobalLayoutListener(
+                new ViewTreeObserver.OnGlobalLayoutListener() {
+                    public void onGlobalLayout() {
+                        if (immersivePending) return;
+                        long now = android.os.SystemClock.uptimeMillis();
+                        if (now - lastImmersivePoke < 800L) return;   // 别和 IME 动画抢，也防某些 ROM 反复上报
+                        if (!systemBarsVisible()) return;
+                        immersivePending = true;
+                        lastImmersivePoke = now;
+                        decor.postDelayed(new Runnable() {
+                            public void run() {
+                                immersivePending = false;
+                                goImmersive();
+                            }
+                        }, 150);
+                    }
+                });
+        } catch (Throwable t) {
+            android.util.Log.e("ImGuiEditor", "沉浸守卫挂载失败：" + t);
+        }
     }
 
     @Override
@@ -239,6 +292,12 @@ public class EditorActivity extends NativeActivity {
                     imm.hideSoftInputFromWindow(proxy.getWindowToken(), 0);
                 }
                 proxy.clearFocus();
+                // 关键：输入法收起时系统会把导航栏放回来，部分 ROM 不会自己再隐，
+                // 这里按 IME 动画节奏补两次沉浸模式（立刻 + 350ms 后）
+                goImmersive();
+                proxy.postDelayed(new Runnable() {
+                    public void run() { goImmersive(); }
+                }, 350);
             }
         });
     }

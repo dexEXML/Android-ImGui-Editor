@@ -56,6 +56,7 @@ A drag-and-drop visual editor for Dear ImGui running on Android, built with **ND
 - **容器子项批量**：容器节点属性里可「选中全部子项 / 只选同类子项」，接着批量改
 - **对齐与布局**：等宽 / 等高 / 同尺寸 / 水平居中 / 垂直居中 / 等距分布，附网格对齐（松手即吸附，格距可调）
 - **中英界面**：工具栏一键切 CN / EN，语言记在工程目录 `ui.lang`；节点库 52 个控件名双语，搜索中英都能命中
+- **沉浸式守卫**：键盘起落后自动收回系统栏（部分 ROM 关键盘不恢复导航栏的问题已修）
 
 **English**
 
@@ -84,6 +85,7 @@ A drag-and-drop visual editor for Dear ImGui running on Android, built with **ND
 - **Container batch**: select all children or same-type children of a container, then batch-edit
 - **Align & layout**: same width / height / size, center H / V, distribute vertically, plus grid snap on release with adjustable step
 - **CN / EN UI**: one-tap language switch in the toolbar, remembered in `ui.lang`; all 52 widget names are bilingual and searchable in either language
+- **Immersive guard**: system bars are re-hidden after the keyboard closes (fixes ROMs that leave the nav bar on screen after typing)
 
 ---
 
@@ -169,14 +171,14 @@ How to read it:
 **中文**
 
 - 系统输入法依赖 Java 壳 Activity，纯 NativeActivity 无法直接唤起系统联想输入法
-- 图片组件仅占位预览，导出代码需自行填入纹理加载逻辑
+- 图片组件预览只认 PNG / JPEG / BMP（stb_image），其余格式在导出后由你自己的加载器接手
 - 最低建议 Android 版本：API 26（安卓 8.0）
 - 预览区字体为内置烘焙图集，极生僻字 / emoji 可能显示为方块
 
 **English**
 
 - Predictive IME relies on a thin Java wrapper Activity; a pure `NativeActivity` cannot summon the system keyboard with word suggestions
-- Image widget is placeholder-only — fill in your own texture loading in the exported code
+- The image widget preview decodes PNG / JPEG / BMP only (stb_image); other formats are left to your own loader after export
 - Minimum recommended Android version: API 26 (Android 8.0)
 - Preview font is a baked atlas, so very rare glyphs / emoji may render as tofu
 

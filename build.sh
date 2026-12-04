@@ -194,13 +194,13 @@ fi
 if [ -f "$RESZIP" ]; then
     "$AAPT2" link -o "$APKDIR/base.apk" \
         --manifest "$PKGMAN" \
-        --version-code 12 --version-name 2.2 \
+        --version-code 13 --version-name 2.3 \
         -I "$ANDROID_JAR" \
         "$RESZIP" || die "链接 APK 失败"
 else
     "$AAPT2" link -o "$APKDIR/base.apk" \
         --manifest "$PKGMAN" \
-        --version-code 12 --version-name 2.2 \
+        --version-code 13 --version-name 2.3 \
         -I "$ANDROID_JAR" || die "链接 APK 失败"
 fi
 
@@ -219,13 +219,40 @@ if [ -n "$DEX" ]; then
     ( cd "$APKDIR" && zip -qr base.apk classes.dex ) || die "zip 打包 dex 失败"
 fi
 
-# ---------------- 5. 签名 ----------------
-say "对齐并签名 ..."
-rm -rf "$ROOT/dist"
-java -jar "$SIGNER" -a "$APKDIR/base.apk" -o "$ROOT/dist" >/dev/null
+# 16KB 页对齐没有 zipalign 也能做：直接给 .so 的本地头补对齐扩展字段。
+# 签名器会小幅改动前面的条目（实测约 -126 字节），所以对齐 → 签名 → 量偏移，
+# 不对就带上补偿量重来一次。
+say "16KB 页对齐 ..."
+BIAS=0
+ALIGN_OK=0
+for TRY in 1 2 3; do
+    python3 "$ROOT/tools/align16k.py" "$APKDIR/base.apk" "$APKDIR/base.aligned.apk" --bias "$BIAS" \
+        || die "16KB 对齐失败"
+    # ---------------- 5. 对齐后签名 ----------------
+    say "签名（第 $TRY 次）..."
+    rm -rf "$ROOT/dist"
+    java -jar "$SIGNER" -a "$APKDIR/base.aligned.apk" -o "$ROOT/dist" --skipZipAlign >/dev/null
+    SIGNED="$(ls "$ROOT/dist"/*Signed.apk 2>/dev/null | head -1 || true)"
+    [ -n "$SIGNED" ] || die "签名失败，没有产出 APK"
+    REM="$(python3 - "$SIGNED" <<'PYEOF'
+import sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+for i in z.infolist():
+    if i.filename.endswith(".so"):
+        print((i.header_offset + 30 + len(i.filename) + len(i.extra)) % 16384)
+        break
+else:
+    print(0)
+PYEOF
+)"
+    if [ "$REM" = "0" ]; then
+        ALIGN_OK=1
+        break
+    fi
+    BIAS=$(( (BIAS + 16384 - REM) % 16384 ))
+done
+[ "$ALIGN_OK" = "1" ] || die "16KB 对齐失败（签名后 so 偏移仍不整除 16384）"
 
-SIGNED="$(ls "$ROOT/dist"/*Signed.apk 2>/dev/null | head -1 || true)"
-[ -n "$SIGNED" ] || die "签名失败，没有产出 APK"
 mkdir -p "$ROOT/dist"
 cp "$SIGNED" "$ROOT/dist/ImGuiEditor.apk"
 
