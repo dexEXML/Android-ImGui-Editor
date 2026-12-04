@@ -2473,23 +2473,24 @@ void Editor::OpenCodeInput() {
     statusTime_ = 2.0f;
 }
 
-// 顶栏：多行代码实时预览（键盘占下半屏，所以只能贴顶）+ 完成 / 取消
+// 代码输入条：键盘只会盖住下半屏，所以整条贴在顶部，直接把实时文本画出来。
+// 注意：贴在 Java 侧编辑框里的字，native 这一层不一定看得到（窗口 surface 会被
+// ImGui 每帧重绘盖住），所以文字必须由我们自己画，才稳定可见。
 void Editor::DrawCodeInputBar() {
     ImGuiIO& io = ImGui::GetIO();
     std::string live = JavaInputLive();
     codeText_ = live;
 
-    // Java 侧的可见代码框占了屏幕顶部 24%（高度），这里贴着它下沿放按钮，别叠上去
-    float w = io.DisplaySize.x * 0.94f;
+    float w = io.DisplaySize.x * 0.96f;
     if (w > 1600.0f) w = 1600.0f;
     if (w < 320.0f) w = 320.0f;
-    float top = io.DisplaySize.y * 0.245f;
+    float h = io.DisplaySize.y * 0.34f;
+    if (h < 160.0f) h = 160.0f;
 
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, top), ImGuiCond_Always,
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, 6.0f), ImGuiCond_Always,
                             ImVec2(0.5f, 0.0f));
-    float barH = ImGui::GetTextLineHeightWithSpacing() * 2.2f;
-    ImGui::SetNextWindowSize(ImVec2(w, barH));
-    ImGui::SetNextWindowBgAlpha(0.97f);
+    ImGui::SetNextWindowSize(ImVec2(w, h));
+    ImGui::SetNextWindowBgAlpha(0.98f);
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
                              ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoFocusOnAppearing |
                              ImGuiWindowFlags_NoNav;
@@ -2498,13 +2499,13 @@ void Editor::DrawCodeInputBar() {
         return;
     }
 
-    // 第一行：状态 + 完成/取消（按钮贴右上，手指好点）
+    // 第一行：状态 + 完成 / 取消（按钮贴右，拇指够得到）
     ImGui::TextColored(ImVec4(0.42f, 0.80f, 1.0f, 1.0f), "正在输入 C++ 代码");
     ImGui::SameLine(0, 12);
-    ImGui::TextDisabled("%d 行 · 回车换行 · 上面框里直接看",
-                        (int)std::count(live.begin(), live.end(), '\n') + 1);
+    int lineCount = (int)std::count(live.begin(), live.end(), '\n') + 1;
+    ImGui::TextDisabled("%d 行 · %d 字节 · 回车换行", lineCount, (int)live.size());
 
-    float btnW = 84.0f;
+    float btnW = 88.0f;
     ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - btnW * 2.0f - 8.0f);
     if (ImGui::Button(T("完成"), ImVec2(btnW, 0))) {
         sysTarget_ = -1;
@@ -2527,6 +2528,27 @@ void Editor::DrawCodeInputBar() {
         ImGui::End();
         return;
     }
+
+    // 第二行：实时文本（只读绘制，光标位置靠末尾竖线提示，自动滚到最后一行）
+    float ch = ImGui::GetContentRegionAvail().y;
+    if (ch < 60.0f) ch = 60.0f;
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.055f, 0.070f, 0.090f, 1.0f));
+    ImGui::BeginChild("##codepreview", ImVec2(-1, ch), true,
+                      ImGuiWindowFlags_HorizontalScrollbar);
+    ImGui::TextUnformatted(live.empty() ? "（空）" : live.c_str());
+    if (!live.empty()) {
+        bool head = (((int)(ImGui::GetTime() * 2.2f)) & 1) == 0;
+        if (head) {
+            ImVec2 p = ImGui::GetItemRectMax();
+            ImGui::GetWindowDrawList()->AddRectFilled(
+                ImVec2(p.x + 1.0f, p.y - ImGui::GetTextLineHeight()),
+                ImVec2(p.x + 3.0f, p.y),
+                ImGui::GetColorU32(ImVec4(0.42f, 0.80f, 1.0f, 1.0f)));
+        }
+        if (ImGui::GetScrollMaxY() > 0.0f) ImGui::SetScrollY(ImGui::GetScrollMaxY());
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
 
     ImGui::End();
 }
