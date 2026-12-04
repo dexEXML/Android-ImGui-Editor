@@ -140,54 +140,23 @@ std::string JavaInputLive() {
     return out;
 }
 
-// ---- 代码编辑器覆盖层（整屏 EditText） ----
+// ---- 代码输入（复用透明代理，多行模式） ----
 void JavaCodeOpen(const char* text) {
     if (!g_JReady) return;
     JNIEnv* env = g_JNIEnv;
     jstring s = env->NewStringUTF(text ? text : "");
     jclass cls = env->GetObjectClass(g_JActivity);
-    jmethodID mid = env->GetMethodID(cls, "bridgeCodeOpen", "(Ljava/lang/String;)V");
+    jmethodID mid = env->GetMethodID(cls, "bridgeOpenCode", "(Ljava/lang/String;)V");
     if (mid) env->CallVoidMethod(g_JActivity, mid, s);
     env->DeleteLocalRef(cls);
     env->DeleteLocalRef(s);
 }
 
-bool JavaCodeTakeDone() {
-    if (!g_JReady) return false;
-    JNIEnv* env = g_JNIEnv;
-    jclass cls = env->GetObjectClass(g_JActivity);
-    jmethodID mid = env->GetMethodID(cls, "bridgeCodeDone", "()Z");
-    bool v = mid && env->CallBooleanMethod(g_JActivity, mid) == JNI_TRUE;
-    env->DeleteLocalRef(cls);
-    return v;
-}
-
-std::string JavaCodeText() {
-    std::string out;
-    if (!g_JReady) return out;
-    JNIEnv* env = g_JNIEnv;
-    jclass cls = env->GetObjectClass(g_JActivity);
-    jmethodID mid = env->GetMethodID(cls, "bridgeCodeText", "()Ljava/lang/String;");
-    if (mid) {
-        jstring s = (jstring)env->CallObjectMethod(g_JActivity, mid);
-        if (s) {
-            const char* p = env->GetStringUTFChars(s, nullptr);
-            if (p) {
-                out.assign(p);
-                env->ReleaseStringUTFChars(s, p);
-            }
-            env->DeleteLocalRef(s);
-        }
-    }
-    env->DeleteLocalRef(cls);
-    return out;
-}
-
-void JavaCodeHide() {
+void JavaCodeEnd() {
     if (!g_JReady) return;
     JNIEnv* env = g_JNIEnv;
     jclass cls = env->GetObjectClass(g_JActivity);
-    jmethodID mid = env->GetMethodID(cls, "bridgeCodeHide", "()V");
+    jmethodID mid = env->GetMethodID(cls, "bridgeEndCode", "()V");
     if (mid) env->CallVoidMethod(g_JActivity, mid);
     env->DeleteLocalRef(cls);
 }

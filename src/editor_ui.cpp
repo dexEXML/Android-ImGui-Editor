@@ -2455,6 +2455,95 @@ static void DrawTextWithCaret(const std::string& text, int caret, float budget) 
     }
 }
 
+// 进入代码输入：和改组件名同一条通路（透明代理 + 顶部输入条），只是代理切多行
+void Editor::OpenCodeInput() {
+    if (!JavaInputAvailable()) {
+        status_ = "这台设备没有 Java 输入壳，没法用系统输入法";
+        statusTime_ = 2.4f;
+        return;
+    }
+    kbOpen_ = false;
+    sysTarget_ = 7;
+    sysNodeId_ = -1;
+    sysBackup_ = codeText_;
+    sysLastLive_ = codeText_;
+    sysCaret_ = (int)codeText_.size();
+    JavaCodeOpen(codeText_.c_str());
+    status_ = "代码输入中：回车换行，顶栏点「完成」收工";
+    statusTime_ = 2.0f;
+}
+
+// 顶栏：多行代码实时预览（键盘占下半屏，所以只能贴顶）+ 完成 / 取消
+void Editor::DrawCodeInputBar() {
+    ImGuiIO& io = ImGui::GetIO();
+    std::string live = JavaInputLive();
+    codeText_ = live;
+
+    float w = io.DisplaySize.x * 0.94f;
+    if (w > 1600.0f) w = 1600.0f;
+    if (w < 320.0f) w = 320.0f;
+    float h = io.DisplaySize.y * 0.30f;
+    if (h < 150.0f) h = 150.0f;
+
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, 6.0f), ImGuiCond_Always,
+                            ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(w, h));
+    ImGui::SetNextWindowBgAlpha(0.97f);
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
+                             ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoFocusOnAppearing |
+                             ImGuiWindowFlags_NoNav;
+    if (!ImGui::Begin("##codeinputbar", nullptr, flags)) {
+        ImGui::End();
+        return;
+    }
+
+    // 第一行：状态 + 完成/取消（按钮贴右上，手指好点）
+    ImGui::TextColored(ImVec4(0.42f, 0.80f, 1.0f, 1.0f), "正在输入 C++ 代码");
+    ImGui::SameLine(0, 12);
+    ImGui::TextDisabled("%d 行 · 回车换行 · 输入法上屏实时可见",
+                        (int)std::count(live.begin(), live.end(), '\n') + 1);
+
+    float btnW = 84.0f;
+    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - btnW * 2.0f - 8.0f);
+    if (ImGui::Button(T("完成"), ImVec2(btnW, 0))) {
+        sysTarget_ = -1;
+        JavaCodeEnd();
+        JavaInputClose(false);
+        codeTouched_ = true;
+        status_ = "代码已收回：" + std::to_string((int)codeText_.size()) + " 字节";
+        statusTime_ = 2.0f;
+        ImGui::End();
+        return;
+    }
+    ImGui::SameLine(0, 6);
+    if (ImGui::Button(T("取消"), ImVec2(btnW, 0))) {
+        codeText_ = sysBackup_;
+        sysTarget_ = -1;
+        JavaCodeEnd();
+        JavaInputClose(false);
+        status_ = "已取消本次代码编辑";
+        statusTime_ = 1.6f;
+        ImGui::End();
+        return;
+    }
+
+    // 第二行：代码本体（只读显示，滚动看末尾）
+    float ch = ImGui::GetContentRegionAvail().y;
+    if (ch < 60.0f) ch = 60.0f;
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.055f, 0.070f, 0.090f, 1.0f));
+    ImGui::BeginChild("##codepreview", ImVec2(-1, ch), true);
+    ImGui::TextUnformatted(live.c_str());
+    if (!live.empty()) {
+        // 停在最后一行，打字时能一直看到新内容
+        if (ImGui::GetScrollMaxY() > 0.0f)
+            ImGui::SetScrollY(ImGui::GetScrollMaxY());
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+
+    ImGui::End();
+}
+
 // ======================= 系统输入法（Java EditText 代理）=======================
 
 // 统一入口：系统键盘可用就用系统键盘（能打任意中文），否则用内置键盘
@@ -2514,6 +2603,21 @@ void Editor::SyncSystemInput() {
     if (!JavaInputAvailable() && kbMode_ == 0) kbMode_ = 1;   // 没有 Java 壳就强制内置
 
     if (sysTarget_ < 0) return;
+
+    // 代码输入：实时把代理里的文本抓回来，面板跟着走
+    if (sysTarget_ == 7) {
+        std::string live7 = JavaInputLive();
+        codeText_ = live7;
+        codeTouched_ = true;
+        if (JavaInputTakeCommit()) {
+            sysTarget_ = -1;
+            JavaCodeEnd();
+            JavaInputClose(false);
+            status_ = "代码已收回：" + std::to_string((int)codeText_.size()) + " 字节";
+            statusTime_ = 2.0f;
+        }
+        return;
+    }
 
     // 组件库搜索：不写节点，只更新筛选词
     if (sysTarget_ == 3) {
@@ -2604,6 +2708,7 @@ void Editor::SyncSystemInput() {
 // 键盘会遮住下半屏，所以必须贴在顶部，不能跟着属性面板走。
 void Editor::DrawSystemInputBar() {
     if (sysTarget_ < 0) return;
+    if (sysTarget_ == 7) { DrawCodeInputBar(); return; }
 
     ImGuiIO& io = ImGui::GetIO();
     const char* what = (sysTarget_ == 6) ? (nameEditWhat_ == 1 ? "场景名" : T("变量名"))
@@ -3338,14 +3443,10 @@ static void CountBindRec(const std::vector<Node>& list, const std::string& name,
 
 // 变量表窗口：声明变量、改类型无关的初值、删除。导出时只有绑定了的变量才会出现
 void Editor::DrawCodePanel() {
-    // 系统代码编辑器点了「完成」：收回文本，标记为手动改过
-    if (JavaCodeTakeDone()) {
-        codeText_ = JavaCodeText();
-        codeTouched_ = true;
-        status_ = "代码已收回，点「应用到画布」或「应用并试玩」";
-        statusTime_ = 2.2f;
-    }
     if (!showCode_) return;
+
+    // 输入中由顶栏接管（顶栏在视线内、键盘盖不到），这里先不画，免得两块窗口打架
+    if (sysTarget_ == 7) return;
 
     ImGuiIO& io = ImGui::GetIO();
     ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x * 0.54f, io.DisplaySize.y * 0.86f),
@@ -3372,14 +3473,11 @@ void Editor::DrawCodePanel() {
     }
     ImGui::SameLine();
     std::string sysEditLabel = std::string(T("编辑")) + "（系统输入法）";
-    if (ImGui::Button(sysEditLabel.c_str(), ImVec2(0, 0))) {
-        if (!JavaInputAvailable()) {
-            status_ = "这台设备没有 Java 输入壳，没法用系统输入法";
-            statusTime_ = 2.4f;
-        } else {
-            JavaCodeOpen(codeText_.c_str());
-        }
-    }
+    ImGui::BeginDisabled(sysTarget_ == 7);
+    if (ImGui::Button(sysEditLabel.c_str(), ImVec2(0, 0))) OpenCodeInput();
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered() && sysTarget_ == 7)
+        ImGui::SetTooltip("正在输入中：顶栏点「完成」再继续");
     ImGui::SameLine();
     if (ImGui::Button(T("复制"), ImVec2(0, 0))) {
         JavaInputCopy(codeText_.c_str());
