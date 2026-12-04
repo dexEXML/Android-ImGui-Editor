@@ -49,6 +49,7 @@ A drag-and-drop visual editor for Dear ImGui running on Android, built with **ND
 - **多场景**：一个工程多页界面（主菜单 / 设置页 …），可新建、改名、删除，切换进撤销栈
 - 主题预设：深色 / 浅色 / 经典 / 圆润 / 高对比，加三个自定义样式槽
 - 预览脏标记：静态画面不重画，编辑态 4fps 心跳、试玩态 30fps
+- **素材管理**：`assets/` 目录浏览、系统选择器导入图片（自动拷入工程）、读文件头显示尺寸、一键「指给选中的图片控件」，导出时素材随代码一起拷到 `exports/assets/`
 
 **English**
 
@@ -70,6 +71,7 @@ A drag-and-drop visual editor for Dear ImGui running on Android, built with **ND
 - **Multi-scene**: several screens per project (main menu / settings …), create, rename, delete, undoable
 - Theme presets: dark / light / classic / soft / high-contrast, plus three custom slots
 - Preview dirty-flag: static frames are not redrawn (4 fps heartbeat in edit mode, 30 fps in play mode)
+- **Asset manager**: browse `assets/`, import images through the system picker (auto-copied into the project), read header for dimensions, one-tap "assign to selected image widget", assets copied to `exports/assets/` on export
 
 ---
 

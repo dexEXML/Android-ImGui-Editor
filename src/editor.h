@@ -155,6 +155,15 @@ struct Node {
 };
 
 // ----------------------------- 工具函数 -----------------------------
+// 工程素材（assets 目录里的图片等）
+struct AssetInfo {
+    std::string name;
+    long size = 0;
+    int w = 0;
+    int h = 0;
+    bool image = false;
+};
+
 // 一个场景 = 一棵节点树。工程可以有多页界面（主菜单 / 设置页 …）
 struct Scene {
     std::string name = "场景 1";
@@ -211,6 +220,8 @@ int FontMissingCount(const std::string& text);                         // 这段
 std::string FontMissingSample(const std::string& text, int maxCount);  // 挑几个缺字出来展示
 void RequestFontRebuild();                                             // 手动重建
 void OpenFontPicker();                                                 // 弹系统文件选择器
+void OpenImagePicker();                                                // 弹图片选择器（资源管理）
+std::string TakePickedImage();                                         // 取回已拷贝进 assets 的图片路径
 void ClearCustomFont();                                                // 清掉自选字体，回系统字体
 
 // ----------------------------- 代码生成 -----------------------------
@@ -287,6 +298,13 @@ private:
     void DrawTreePanel();          // 层级树（组件库同栏切换）
     void DrawVarMonitor();         // 变量监视器（预览里看实时值）
     void DrawScenePopup();         // 场景管理（多页界面）
+    void DrawAssetsPopup();        // 素材管理（assets 目录）
+    void ScanAssets();
+    void DeleteAsset(const std::string& name);
+    int BindAssetToSelected(const std::string& name);
+    std::string assetsDir() const {
+        return workDir_.empty() ? std::string() : workDir_ + "/assets";
+    }
 
     // ---- 多场景 ----
     void SyncScene();              // 把 roots_ 写回当前场景槽
@@ -338,6 +356,8 @@ private:
     std::vector<Scene> scenes_;      // 多场景：scenes_[activeScene_].roots 是 roots_ 的镜像
     int activeScene_ = 0;
     bool showScenes_ = false;
+    bool showAssets_ = false;
+    std::vector<AssetInfo> assets_;
     int nameEditWhat_ = 0;           // 名字编辑对象：0 = 变量，1 = 场景名
     std::vector<VarDecl> vars_;
     int paletteTab_ = 0;             // 0 = 组件库 1 = 层级树

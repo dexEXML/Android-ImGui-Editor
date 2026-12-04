@@ -610,12 +610,16 @@ void EmitNode(std::string& out, const Node& n, int indent, const std::vector<Var
         }
 
         case NODE_IMAGE:
+            if (!n.extra.empty())
+                out += p + "// 素材：assets/" + Esc(n.extra) + "（用你自己的加载器转成纹理）\n";
             out += p + "// tex 换成你自己的 OpenGL 纹理 id\n";
             out += p + "ImGui::Image((ImTextureID)(intptr_t)tex, ImVec2(" + Num(n.width) + "f, " +
                    Num(n.height) + "f));\n";
             break;
 
         case NODE_IMAGE_BUTTON:
+            if (!n.extra.empty())
+                out += p + "// 素材：assets/" + Esc(n.extra) + "（用你自己的加载器转成纹理）\n";
             out += p + "// tex 换成你自己的 OpenGL 纹理 id\n";
             out += p + "if (ImGui::ImageButton(\"imgbtn##" + std::to_string(n.id) +
                    "\", (ImTextureID)(intptr_t)tex, ImVec2(" + Num(n.width) + "f, " + Num(n.height) +

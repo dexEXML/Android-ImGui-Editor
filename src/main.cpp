@@ -531,6 +531,51 @@ void ClearCustomFont() {
 }
 
 // 主循环里调：文件选择器回来以后把路径交给字体构建，并落盘
+// ================= 图片素材选择（资源管理用）=================
+static std::string g_pickedImage;
+
+void OpenImagePicker() {
+    if (!g_JReady) {
+        LOGI("没有 Java 壳，不能打开图片选择器");
+        return;
+    }
+    JNIEnv* env = g_JNIEnv;
+    jclass cls = env->GetObjectClass(g_JActivity);
+    jmethodID mid = env->GetMethodID(cls, "bridgePickImage", "()V");
+    if (mid) env->CallVoidMethod(g_JActivity, mid);
+    env->DeleteLocalRef(cls);
+}
+
+std::string TakePickedImage() {
+    if (g_pickedImage.empty()) return std::string();
+    std::string s = g_pickedImage;
+    g_pickedImage.clear();
+    return s;
+}
+
+void PollImagePicker() {
+    if (!g_JReady) return;
+    static int s_tick = 0;
+    if (++s_tick % 15 != 0) return;
+    JNIEnv* env = g_JNIEnv;
+    jclass cls = env->GetObjectClass(g_JActivity);
+    jmethodID mid = env->GetMethodID(cls, "bridgeTakeImagePath", "()Ljava/lang/String;");
+    if (mid) {
+        jstring s = (jstring)env->CallObjectMethod(g_JActivity, mid);
+        if (s) {
+            const char* p = env->GetStringUTFChars(s, nullptr);
+            std::string path = p ? p : "";
+            if (p) env->ReleaseStringUTFChars(s, p);
+            env->DeleteLocalRef(s);
+            if (!path.empty()) {
+                g_pickedImage = path;
+                LOGI("图片素材已拷贝：%s", path.c_str());
+            }
+        }
+    }
+    env->DeleteLocalRef(cls);
+}
+
 void PollFontPicker() {
     if (!g_JReady) return;
     static int s_tick = 0;
@@ -925,6 +970,7 @@ static void MainLoopStep() {
     // 字体相关都必须在 NewFrame 之前做完：重建图集会 Clear() 整个 atlas，
     // NewFrame 之后再动就是悬空指针
     PollFontPicker();
+    PollImagePicker();
     CheckGlyphCoverage();
 
     ImGui::NewFrame();

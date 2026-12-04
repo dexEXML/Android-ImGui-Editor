@@ -106,6 +106,7 @@ void Editor::DrawEditorUI() {
     DrawVarsPopup();
     DrawVarMonitor();
     DrawScenePopup();
+    DrawAssetsPopup();
 }
 
 // ============================ 导出弹窗 ============================
@@ -284,6 +285,13 @@ void Editor::DrawToolbar() {
     if (ImGui::Button("字体", ImVec2(bw, 0))) showFont_ = true;
     ImGui::SameLine();
     if (ImGui::Button("导入", ImVec2(bw, 0))) showImport_ = true;
+    ImGui::SameLine();
+    if (ImGui::Button("素材", ImVec2(bw, 0))) {
+        showAssets_ = true;
+        ScanAssets();
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("工程素材：图片等，放在工程目录 assets/ 下");
     ImGui::SameLine();
     {
         // 变量数是这版最该被看见的信息，直接写在按钮上
@@ -1712,6 +1720,29 @@ void Editor::ExportToFile(int kind) {
     f << text;
     f.close();
 
+    // 素材一起带走：导出的代码注释里写了 assets/xxx，文件得在同一份目录里
+    ScanAssets();
+    if (!assets_.empty()) {
+        std::string adir = dir + "/assets";
+        EnsureDirLocal(dir);
+        EnsureDirLocal(adir);
+        int copied = 0;
+        for (size_t i = 0; i < assets_.size(); ++i) {
+            std::ifstream src((assetsDir() + "/" + assets_[i].name).c_str(), std::ios::binary);
+            if (!src.good()) continue;
+            std::ofstream dst((adir + "/" + assets_[i].name).c_str(), std::ios::binary);
+            if (!dst.good()) continue;
+            dst << src.rdbuf();
+            ++copied;
+        }
+        if (copied > 0) {
+            status_ = "已导出 " + filename + "，素材 " + std::to_string(copied) + " 个";
+            statusTime_ = 3.0f;
+            exportPath_ = path;
+            return;
+        }
+    }
+
     exportPath_ = path;
     status_ = "已导出 " + filename;
     statusTime_ = 3.0f;
@@ -2489,6 +2520,8 @@ void Editor::CollectTextChars(std::string& out) const {
            "主题预设深色浅色经典圆润高对比我的样式存工程目录换机不带槽空已存样式"
            "恢复默认"
            // 多选 / 多场景
+           "素材导入图片刷新目录也可以电脑上把文件直接丢进这刷新即可还没有点上面"
+           "或用系统文件管理器放进选中图片控件就把指给它代码里带文件名注释"
            "多选加选取消批量复制删除绑定选一个变量还空逐条点谁场景改名当前工程共"
            "个新建空白至少保留一个切换进撤销栈按错撤销即可顶层节点";
 }
@@ -3296,5 +3329,82 @@ void Editor::DrawScenePopup() {
         showScenes_ = false;
     }
     ImGui::TextDisabled("切换/新建/删除都进撤销栈，按错了撤销即可");
+    ImGui::End();
+}
+
+// ============================ 素材面板 ============================
+void Editor::DrawAssetsPopup() {
+    // 系统选择器回来的图片：Java 侧已经拷进 assets，这里只刷新列表
+    {
+        std::string picked = TakePickedImage();
+        if (!picked.empty()) {
+            size_t sl = picked.find_last_of('/');
+            std::string nm = (sl == std::string::npos) ? picked : picked.substr(sl + 1);
+            ScanAssets();
+            status_ = "已导入素材 " + nm;
+            statusTime_ = 2.2f;
+        }
+    }
+
+    if (!showAssets_) return;
+    ImGuiIO& io = ImGui::GetIO();
+    float w = io.DisplaySize.x * 0.62f;
+    float h = io.DisplaySize.y * 0.66f;
+    if (w > 620.0f) w = 620.0f;
+    if (h > 520.0f) h = 520.0f;
+    ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
+                            ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    bool open = true;
+    ImGui::Begin("素材", &open, ImGuiWindowFlags_NoSavedSettings);
+    if (!open) { showAssets_ = false; ImGui::End(); return; }
+
+    float halfW = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+    if (ImGui::Button("＋ 导入图片", ImVec2(halfW, 0))) OpenImagePicker();
+    ImGui::SameLine();
+    if (ImGui::Button("刷新", ImVec2(halfW, 0))) ScanAssets();
+
+    ImGui::TextDisabled("目录：%s", assetsDir().c_str());
+    ImGui::TextDisabled("也可以在电脑上把文件直接丢进这个目录，点刷新即可");
+    ImGui::Separator();
+
+    const Node* sel = Selected();
+    bool selIsImage = sel && (sel->type == NODE_IMAGE || sel->type == NODE_IMAGE_BUTTON);
+
+    if (assets_.empty()) {
+        ImGui::TextDisabled("还没有素材。点上面「导入图片」，或用系统文件管理器放进上面的目录。");
+    }
+
+    std::string delName;
+    for (size_t i = 0; i < assets_.size(); ++i) {
+        const AssetInfo& a = assets_[i];
+        ImGui::PushID((int)i + 300);
+        std::string nm = a.name;
+        if (nm.size() > 34) nm = nm.substr(0, 33) + "…";
+        ImGui::Text("%s", nm.c_str());
+        ImGui::SameLine(230.0f);
+        if (a.image && a.w > 0)
+            ImGui::TextDisabled("%d×%d", a.w, a.h);
+        else
+            ImGui::TextDisabled("—");
+        ImGui::SameLine(320.0f);
+        ImGui::TextDisabled("%.0f KB", a.size / 1024.0);
+        ImGui::SameLine(400.0f);
+        ImGui::BeginDisabled(!selIsImage);
+        if (ImGui::SmallButton("指给选中")) BindAssetToSelected(a.name);
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::SmallButton("删除")) delName = a.name;
+        ImGui::PopID();
+    }
+    if (!delName.empty()) DeleteAsset(delName);
+
+    ImGui::Separator();
+    if (selIsImage) {
+        ImGui::TextColored(ImVec4(0.45f, 0.80f, 0.60f, 1.0f), "选中图片控件：%s",
+                           sel->extra.empty() ? "（还没指定素材）" : sel->extra.c_str());
+    } else {
+        ImGui::TextDisabled("选中预览里的图片控件，就能把素材指给它；导出时代码里会带素材文件名注释");
+    }
     ImGui::End();
 }

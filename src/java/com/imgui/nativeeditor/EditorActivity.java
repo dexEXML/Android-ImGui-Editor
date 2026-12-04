@@ -51,8 +51,11 @@ public class EditorActivity extends NativeActivity {
 
     // 自选字体：文件选择器是异步的，native 每 15 帧来问一次
     private static final int REQ_FONT = 7001;
+    private static final int REQ_IMAGE = 7002;
     private volatile String fontPickedPath = "";
     private volatile boolean fontPickDone = false;
+    private volatile String imagePickedPath = "";
+    private volatile boolean imagePickDone = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -312,6 +315,102 @@ public class EditorActivity extends NativeActivity {
         });
     }
 
+    // ================= 图片素材（资源管理）=================
+
+    public void bridgePickImage() {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                imagePickDone = false;
+                imagePickedPath = "";
+                try {
+                    Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("image/*");
+                    startActivityForResult(i, REQ_IMAGE);
+                } catch (Throwable t) {
+                    android.util.Log.e("ImGuiEditor", "打开图片选择器失败：" + t);
+                    imagePickedPath = "";
+                    imagePickDone = true;
+                }
+            }
+        });
+    }
+
+    public String bridgeTakeImagePath() {
+        if (!imagePickDone) return "";
+        String s = imagePickedPath;
+        imagePickedPath = "";
+        imagePickDone = false;
+        return s == null ? "" : s;
+    }
+
+    // 拿系统给的原始文件名，重名就加 _2 _3
+    private String queryDisplayName(Uri uri) {
+        String name = null;
+        try {
+            android.database.Cursor c = getContentResolver().query(uri, null, null, null, null);
+            if (c != null) {
+                int idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                if (c.moveToFirst() && idx >= 0) name = c.getString(idx);
+                c.close();
+            }
+        } catch (Throwable ignored) { }
+        if (name == null || name.length() == 0) name = uri.getLastPathSegment();
+        if (name == null || name.length() == 0) name = "image.png";
+        int slash = name.lastIndexOf('/');
+        if (slash >= 0) name = name.substring(slash + 1);
+        return name;
+    }
+
+    private void copyImageFromUri(final Uri uri) {
+        new Thread(new Runnable() {
+            public void run() {
+                String dst = "";
+                InputStream in = null;
+                FileOutputStream out = null;
+                try {
+                    File base = getExternalFilesDir(null);
+                    if (base == null) base = getFilesDir();
+                    File dir = new File(base, "ImGuiEditor/assets");
+                    if (!dir.exists()) dir.mkdirs();
+                    String name = queryDisplayName(uri);
+                    File f = new File(dir, name);
+                    int dup = 2;
+                    while (f.exists() && dup < 100) {
+                        int dot = name.lastIndexOf('.');
+                        String stem = dot > 0 ? name.substring(0, dot) : name;
+                        String ext = dot > 0 ? name.substring(dot) : "";
+                        f = new File(dir, stem + "_" + dup + ext);
+                        ++dup;
+                    }
+                    in = getContentResolver().openInputStream(uri);
+                    if (in != null) {
+                        out = new FileOutputStream(f, false);
+                        byte[] buf = new byte[8192];
+                        int n;
+                        long total = 0;
+                        while ((n = in.read(buf)) > 0) {
+                            out.write(buf, 0, n);
+                            total += n;
+                            if (total > 64L * 1024 * 1024) break;
+                        }
+                        out.flush();
+                        dst = f.getAbsolutePath();
+                    }
+                } catch (Throwable t) {
+                    android.util.Log.e("ImGuiEditor", "拷贝图片失败：" + t);
+                    dst = "";
+                } finally {
+                    try { if (out != null) out.close(); } catch (Throwable ignored) { }
+                    try { if (in != null) in.close(); } catch (Throwable ignored) { }
+                }
+                imagePickedPath = dst;
+                imagePickDone = true;
+                if (dst.length() > 0) android.util.Log.i("ImGuiEditor", "图片已拷贝：" + dst);
+            }
+        }).start();
+    }
+
     // native 每 15 帧问一次；返回非空路径表示选好了，空表示取消
     public String bridgeTakeFontPath() {
         if (!fontPickDone) return "";
@@ -323,6 +422,15 @@ public class EditorActivity extends NativeActivity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_IMAGE) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                copyImageFromUri(data.getData());
+            } else {
+                imagePickedPath = "";
+                imagePickDone = true;
+            }
+            return;
+        }
         if (requestCode == REQ_FONT) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
                 copyFontFromUri(data.getData());

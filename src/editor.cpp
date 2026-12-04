@@ -2,6 +2,8 @@
 #include "editor.h"
 
 #include <functional>
+#include <dirent.h>
+#include <sys/stat.h>
 
 #include "imgui_impl_opengl3.h"
 
@@ -1320,6 +1322,123 @@ void Editor::LoadThemes() {
         themes_[i] = s;
         themeSet_[i] = true;
     }
+}
+
+// ============================ 素材 ============================
+// 只读文件头拿尺寸：PNG 的 IHDR、JPEG 的 SOF 段，够用来在面板上标一个「大小」
+static bool ReadImageSize(const std::string& path, int* w, int* h) {
+    std::ifstream f(path.c_str(), std::ios::binary);
+    if (!f.good()) return false;
+    unsigned char head[32];
+    f.read((char*)head, sizeof(head));
+    std::streamsize got = f.gcount();
+    if (got < 8) return false;
+
+    if (head[0] == 0x89 && head[1] == 'P' && head[2] == 'N' && head[3] == 'G') {
+        if (got < 24) return false;
+        *w = (head[16] << 24) | (head[17] << 16) | (head[18] << 8) | head[19];
+        *h = (head[20] << 24) | (head[21] << 16) | (head[22] << 8) | head[23];
+        return (*w > 0 && *h > 0);
+    }
+    if (head[0] == 0xFF && head[1] == 0xD8) {   // JPEG：扫 SOFn 段
+        f.seekg(2, std::ios::beg);
+        while (f.good()) {
+            int c = f.get();
+            if (c != 0xFF) continue;
+            int marker = f.get();
+            if (marker < 0) break;
+            if (marker == 0xD8 || marker == 0xD9 || (marker >= 0xD0 && marker <= 0xD7)) continue;
+            int len = (f.get() << 8) | f.get();
+            if (len < 2) break;
+            bool sof = (marker >= 0xC0 && marker <= 0xCF) && marker != 0xC4 &&
+                       marker != 0xC8 && marker != 0xCC;
+            if (sof) {
+                f.get();                                   // 精度
+                int hh = (f.get() << 8) | f.get();
+                int ww = (f.get() << 8) | f.get();
+                *w = ww;
+                *h = hh;
+                return (ww > 0 && hh > 0);
+            }
+            f.seekg(len - 2, std::ios::cur);
+        }
+    }
+    return false;
+}
+
+void Editor::ScanAssets() {
+    assets_.clear();
+    std::string dir = assetsDir();
+    if (dir.empty()) return;
+    DIR* d = opendir(dir.c_str());
+    if (!d) return;
+    struct dirent* e = nullptr;
+    while ((e = readdir(d)) != nullptr) {
+        std::string nm = e->d_name;
+        if (nm == "." || nm == "..") continue;
+        std::string full = dir + "/" + nm;
+        struct stat st;
+        if (stat(full.c_str(), &st) != 0) continue;
+        if (!S_ISREG(st.st_mode)) continue;
+
+        AssetInfo a;
+        a.name = nm;
+        a.size = (long)st.st_size;
+        std::string low = nm;
+        for (size_t i = 0; i < low.size(); ++i) low[i] = (char)tolower((unsigned char)low[i]);
+        bool imgExt = (low.size() > 4) &&
+                      (low.substr(low.size() - 4) == ".png" || low.substr(low.size() - 4) == ".jpg" ||
+                       low.substr(low.size() - 5) == ".jpeg" || low.substr(low.size() - 4) == ".bmp");
+        if (imgExt) {
+            a.image = true;
+            if (!ReadImageSize(full, &a.w, &a.h)) { a.w = 0; a.h = 0; }
+        }
+        assets_.push_back(a);
+    }
+    closedir(d);
+    std::sort(assets_.begin(), assets_.end(),
+              [](const AssetInfo& x, const AssetInfo& y) { return x.name < y.name; });
+}
+
+void Editor::DeleteAsset(const std::string& name) {
+    std::string full = assetsDir() + "/" + name;
+    if (remove(full.c_str()) != 0) {
+        status_ = "删除失败：" + name;
+        statusTime_ = 2.5f;
+        return;
+    }
+    // 节点上挂着这个素材的一并摘掉，别导出指向不存在的文件
+    std::function<void(std::vector<Node>&)> clear = [&](std::vector<Node>& list) {
+        for (size_t i = 0; i < list.size(); ++i) {
+            if (list[i].extra == name && (list[i].type == NODE_IMAGE || list[i].type == NODE_IMAGE_BUTTON))
+                list[i].extra.clear();
+            clear(list[i].children);
+        }
+    };
+    clear(roots_);
+    ScanAssets();
+    TouchProject();
+    status_ = "已删除素材 " + name;
+    statusTime_ = 2.0f;
+}
+
+int Editor::BindAssetToSelected(const std::string& name) {
+    int hit = 0;
+    std::vector<int> ids = selIds_;
+    if (ids.empty() && selectedId_ >= 0) ids.push_back(selectedId_);
+    for (size_t i = 0; i < ids.size(); ++i) {
+        Node* n = FindNode(roots_, ids[i]);
+        if (!n) continue;
+        if (n->type != NODE_IMAGE && n->type != NODE_IMAGE_BUTTON) continue;
+        n->extra = name;
+        ++hit;
+    }
+    if (hit) {
+        TouchProject();
+        status_ = "已把 " + name + " 指给 " + std::to_string(hit) + " 个图片控件";
+        statusTime_ = 2.0f;
+    }
+    return hit;
 }
 
 // ============================ 项目 ============================
