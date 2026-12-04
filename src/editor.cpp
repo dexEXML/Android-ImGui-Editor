@@ -1,6 +1,8 @@
 // editor.cpp —— 数据模型、项目读写、真实 ImGui 预览（独立上下文 + FBO）
 #include "editor.h"
 
+#include "../third_party/stb_image.h"
+
 #include <functional>
 #include <dirent.h>
 #include <sys/stat.h>
@@ -342,6 +344,7 @@ void Editor::InitGL(int fontPx, float uiScale) {
 }
 
 void Editor::ShutdownGL() {
+    ReleaseAssetTextures();
     if (previewCtx_) {
         ImGuiContext* mainCtx = ImGui::GetCurrentContext();
         ImGui::SetCurrentContext(previewCtx_);
@@ -977,6 +980,16 @@ void Editor::RenderOneNode(Node& n) {
         case NODE_IMAGE:
         case NODE_IMAGE_BUTTON: {
             ImVec2 sz(n.width > 20.0f ? n.width : 160.0f, n.height > 20.0f ? n.height : 110.0f);
+            // 指定了素材就画真图：预览和最终跑起来看到的是同一张
+            unsigned int atex = GetAssetTexture(n.extra);
+            if (atex) {
+                if (n.type == NODE_IMAGE_BUTTON)
+                    ImGui::ImageButton(("##imgb" + std::to_string(n.id)).c_str(),
+                                       (ImTextureID)(intptr_t)atex, sz);
+                else
+                    ImGui::Image((ImTextureID)(intptr_t)atex, sz);
+                break;
+            }
             ImVec2 p0 = ImGui::GetCursorScreenPos();
             ImGui::Dummy(sz);
             ImVec2 p1(p0.x + sz.x, p0.y + sz.y);
@@ -1366,6 +1379,44 @@ static bool ReadImageSize(const std::string& path, int* w, int* h) {
     return false;
 }
 
+unsigned int Editor::GetAssetTexture(const std::string& name) {
+    if (name.empty()) return 0;
+    std::map<std::string, AssetTex>::iterator it = texCache_.find(name);
+    if (it != texCache_.end()) return it->second.tex;   // 失败也缓存，别每帧重试
+
+    AssetTex t;
+    std::string full = assetsDir() + "/" + name;
+    int w = 0, h = 0, comp = 0;
+    unsigned char* data = stbi_load(full.c_str(), &w, &h, &comp, 4);
+    if (data && w > 0 && h > 0) {
+        GLuint id = 0;
+        glGenTextures(1, &id);
+        glBindTexture(GL_TEXTURE_2D, id);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        t.tex = id;
+        t.w = w;
+        t.h = h;
+    }
+    if (data) stbi_image_free(data);
+    texCache_[name] = t;
+    return t.tex;
+}
+
+void Editor::ReleaseAssetTextures() {
+    for (std::map<std::string, AssetTex>::iterator it = texCache_.begin(); it != texCache_.end(); ++it) {
+        if (it->second.tex) {
+            GLuint id = it->second.tex;
+            glDeleteTextures(1, &id);
+        }
+    }
+    texCache_.clear();
+}
+
 void Editor::ScanAssets() {
     assets_.clear();
     std::string dir = assetsDir();
@@ -1416,6 +1467,16 @@ void Editor::DeleteAsset(const std::string& name) {
         }
     };
     clear(roots_);
+    {
+        std::map<std::string, AssetTex>::iterator it = texCache_.find(name);
+        if (it != texCache_.end()) {
+            if (it->second.tex) {
+                GLuint id = it->second.tex;
+                glDeleteTextures(1, &id);
+            }
+            texCache_.erase(it);
+        }
+    }
     ScanAssets();
     TouchProject();
     status_ = "已删除素材 " + name;

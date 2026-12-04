@@ -2520,7 +2520,8 @@ void Editor::CollectTextChars(std::string& out) const {
            "主题预设深色浅色经典圆润高对比我的样式存工程目录换机不带槽空已存样式"
            "恢复默认"
            // 多选 / 多场景
-           "素材导入图片刷新目录也可以电脑上把文件直接丢进这刷新即可还没有点上面"
+           "素材导入图片字体刷新目录也可以电脑上把文件直接丢进这刷新即可还没有点上面"
+           "当前内置随包走最省事重建字形图集清掉自选回字号范围在面板里调同样会烘进导出工程"
            "或用系统文件管理器放进选中图片控件就把指给它代码里带文件名注释"
            "多选加选取消批量复制删除绑定选一个变量还空逐条点谁场景改名当前工程共"
            "个新建空白至少保留一个切换进撤销栈按错撤销即可顶层节点";
@@ -3358,6 +3359,48 @@ void Editor::DrawAssetsPopup() {
     bool open = true;
     ImGui::Begin("素材", &open, ImGuiWindowFlags_NoSavedSettings);
     if (!open) { showAssets_ = false; ImGui::End(); return; }
+
+    static int assetTab = 0;
+    if (ImGui::BeginTabBar("##assettabs")) {
+        if (ImGui::BeginTabItem("图片")) { assetTab = 0; ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem("字体")) { assetTab = 1; ImGui::EndTabItem(); }
+        ImGui::EndTabBar();
+    }
+
+    if (assetTab == 1) {
+        // 字体也是一份资源，放同一张清单里管，省得来回找
+        std::string cur = CurrentCustomFontPath();
+        ImGui::TextColored(ImVec4(0.55f, 0.72f, 0.95f, 1.0f), "当前字体");
+        if (cur.empty()) {
+            ImGui::TextDisabled("内置字体（随包走，最省事）");
+        } else {
+            size_t sl = cur.find_last_of('/');
+            std::string nm = (sl == std::string::npos) ? cur : cur.substr(sl + 1);
+            ImGui::Text("%s", nm.c_str());
+            ImGui::TextDisabled("%s", cur.c_str());
+        }
+        ImGui::TextDisabled("%s", FontStatusLine().c_str());
+        ImGui::Separator();
+
+        float hw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+        if (ImGui::Button("导入 .ttf / .otf", ImVec2(hw, 0))) OpenFontPicker();
+        ImGui::SameLine();
+        if (ImGui::Button("重建字形图集", ImVec2(hw, 0))) {
+            RequestFontRebuild();
+            status_ = "正在重建字形图集";
+            statusTime_ = 1.8f;
+        }
+        ImGui::BeginDisabled(cur.empty());
+        if (ImGui::Button("清掉自选字体，回内置", ImVec2(-1, 0))) {
+            ClearCustomFont();
+            status_ = "已回内置字体";
+            statusTime_ = 1.8f;
+        }
+        ImGui::EndDisabled();
+        ImGui::TextDisabled("字号、字形范围在「字体」面板里调；这里的字体同样会烘进导出的工程");
+        ImGui::End();
+        return;
+    }
 
     float halfW = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
     if (ImGui::Button("＋ 导入图片", ImVec2(halfW, 0))) OpenImagePicker();

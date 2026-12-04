@@ -50,6 +50,8 @@ A drag-and-drop visual editor for Dear ImGui running on Android, built with **ND
 - 主题预设：深色 / 浅色 / 经典 / 圆润 / 高对比，加三个自定义样式槽
 - 预览脏标记：静态画面不重画，编辑态 4fps 心跳、试玩态 30fps
 - **素材管理**：`assets/` 目录浏览、系统选择器导入图片（自动拷入工程）、读文件头显示尺寸、一键「指给选中的图片控件」，导出时素材随代码一起拷到 `exports/assets/`
+- **图片控件画真图**：内置 stb_image（仅 PNG/JPEG/BMP）解码 + GL 纹理缓存，预览里看到的就是最终那张图
+- **字体并入素材面板**：图片 / 字体两个页签，字体可以导入、重建图集、清回内置
 
 **English**
 
@@ -72,6 +74,8 @@ A drag-and-drop visual editor for Dear ImGui running on Android, built with **ND
 - Theme presets: dark / light / classic / soft / high-contrast, plus three custom slots
 - Preview dirty-flag: static frames are not redrawn (4 fps heartbeat in edit mode, 30 fps in play mode)
 - **Asset manager**: browse `assets/`, import images through the system picker (auto-copied into the project), read header for dimensions, one-tap "assign to selected image widget", assets copied to `exports/assets/` on export
+- **Real textures in preview**: bundled stb_image (PNG/JPEG/BMP only) plus a GL texture cache — what you see in the preview is the actual image
+- **Fonts in the asset panel**: image / font tabs; import a font, rebuild the glyph atlas, or fall back to the built-in one
 
 ---
 

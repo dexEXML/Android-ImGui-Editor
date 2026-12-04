@@ -509,6 +509,10 @@ static void SaveFontPref(const std::string& path) {
     if (f) f << path;
 }
 
+std::string CurrentCustomFontPath() {
+    return g_customFontPath;
+}
+
 void OpenFontPicker() {
     if (!g_JReady) {
         LOGI("没有 Java 壳，不能打开系统文件选择器");

@@ -2,6 +2,7 @@
 #pragma once
 
 #include "imgui.h"
+#include <map>
 #include <string>
 #include <vector>
 
@@ -156,6 +157,13 @@ struct Node {
 
 // ----------------------------- 工具函数 -----------------------------
 // 工程素材（assets 目录里的图片等）
+// 素材纹理缓存（按文件名，GL 纹理 id）
+struct AssetTex {
+    unsigned int tex = 0;
+    int w = 0;
+    int h = 0;
+};
+
 struct AssetInfo {
     std::string name;
     long size = 0;
@@ -220,6 +228,7 @@ int FontMissingCount(const std::string& text);                         // 这段
 std::string FontMissingSample(const std::string& text, int maxCount);  // 挑几个缺字出来展示
 void RequestFontRebuild();                                             // 手动重建
 void OpenFontPicker();                                                 // 弹系统文件选择器
+std::string CurrentCustomFontPath();                                   // 当前自选字体路径（空 = 内置）
 void OpenImagePicker();                                                // 弹图片选择器（资源管理）
 std::string TakePickedImage();                                         // 取回已拷贝进 assets 的图片路径
 void ClearCustomFont();                                                // 清掉自选字体，回系统字体
@@ -302,6 +311,8 @@ private:
     void ScanAssets();
     void DeleteAsset(const std::string& name);
     int BindAssetToSelected(const std::string& name);
+    unsigned int GetAssetTexture(const std::string& name);   // 惰性加载，失败返回 0
+    void ReleaseAssetTextures();
     std::string assetsDir() const {
         return workDir_.empty() ? std::string() : workDir_ + "/assets";
     }
@@ -358,6 +369,7 @@ private:
     bool showScenes_ = false;
     bool showAssets_ = false;
     std::vector<AssetInfo> assets_;
+    std::map<std::string, AssetTex> texCache_;
     int nameEditWhat_ = 0;           // 名字编辑对象：0 = 变量，1 = 场景名
     std::vector<VarDecl> vars_;
     int paletteTab_ = 0;             // 0 = 组件库 1 = 层级树
