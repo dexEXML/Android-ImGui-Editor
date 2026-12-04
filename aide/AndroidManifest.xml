@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  AIDE 版工程清单：AIDE 要求这里必须写 package / versionCode / versionName
+  （命令行那条链路是 build.sh 用 aapt2 参数补的，两边方式不同）
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.imgui.nativeeditor"
+    android:versionCode="3"
+    android:versionName="1.3">
+
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="33" />
+
+    <application
+        android:label="ImGui 编辑器"
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:hasCode="true">
+
+        <activity
+            android:name=".EditorActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+            android:screenOrientation="sensorLandscape"
+            android:windowSoftInputMode="adjustNothing"
+            android:configChanges="orientation|keyboard|keyboardHidden|navigation|screenSize|screenLayout|smallestScreenSize|uiMode|fontScale|locale">
+
+            <meta-data
+                android:name="android.app.lib_name"
+                android:value="imgui_editor" />
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

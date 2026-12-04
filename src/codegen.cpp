@@ -1,0 +1,967 @@
+// codegen.cpp —— 从节点树生成 ImGui C++ 代码（与预览完全同源）
+#include "editor.h"
+
+#include <cstdio>
+#include <cstring>
+#include <cmath>
+#include <string>
+#include <vector>
+
+namespace codegen {
+namespace {
+
+enum VarKind { VK_NONE = 0, VK_BOOL, VK_FLOAT, VK_INT, VK_TEXT, VK_VEC2, VK_VEC3, VK_VEC4 };
+
+struct Var {
+    const Node* node;
+    std::string name;
+    int kind;
+};
+
+// ------------------------- 小工具 -------------------------
+std::string Num(float v) {
+    char buf[32];
+    if (v == (float)(int)v) {
+        snprintf(buf, sizeof(buf), "%d.0", (int)v);
+    } else {
+        snprintf(buf, sizeof(buf), "%.2f", v);
+    }
+    return std::string(buf);
+}
+
+std::string Rgb3(ImU32 argb) {
+    int r = (argb >> IM_COL32_R_SHIFT) & 0xFF;
+    int g = (argb >> IM_COL32_G_SHIFT) & 0xFF;
+    int b = (argb >> IM_COL32_B_SHIFT) & 0xFF;
+    return Num(r / 255.0f) + "f, " + Num(g / 255.0f) + "f, " + Num(b / 255.0f) + "f";
+}
+
+std::string Esc(const std::string& s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); ++i) {
+        char c = s[i];
+        if (c == '\\') out += "\\\\";
+        else if (c == '"') out += "\\\"";
+        else if (c == '\n') out += "\\n";
+        else if (c == '\r') continue;
+        else if (c == '\t') out += "\\t";
+        else out += c;
+    }
+    return out;
+}
+
+std::string Sanitize(const std::string& raw) {
+    std::string s;
+    for (size_t i = 0; i < raw.size(); ++i) {
+        char c = raw[i];
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                  (c >= '0' && c <= '9') || c == '_';
+        s += ok ? c : '_';
+    }
+    size_t start = 0;
+    while (start < s.size() && s[start] == '_') start++;
+    s = s.substr(start);
+    if (s.empty()) return std::string();
+    if (s[0] >= '0' && s[0] <= '9') s = "v_" + s;
+    return s;
+}
+
+std::vector<std::string> SplitItems(const Node& n) {
+    std::vector<std::string> out;
+    std::string cur;
+    for (size_t i = 0; i < n.comboItems.size(); ++i) {
+        if (n.comboItems[i] == ',') {
+            if (!cur.empty()) out.push_back(cur);
+            cur.clear();
+        } else {
+            cur += n.comboItems[i];
+        }
+    }
+    if (!cur.empty()) out.push_back(cur);
+    if (out.empty()) {
+        out.push_back("选项1");
+        out.push_back("选项2");
+    }
+    return out;
+}
+
+int BufferSize(const Node& n) {
+    (void)n;
+    return 192;
+}
+
+int KindOf(int type) {
+    switch (type) {
+        case NODE_CHECKBOX: return VK_BOOL;
+        case NODE_MENU_ITEM: return VK_BOOL;
+        case NODE_SELECTABLE: return VK_BOOL;
+        case NODE_SLIDER: return VK_FLOAT;
+        case NODE_DRAGFLOAT: return VK_FLOAT;
+        case NODE_PROGRESSBAR: return VK_FLOAT;
+        case NODE_INPUTFLOAT: return VK_FLOAT;
+        case NODE_SLIDER_ANGLE: return VK_FLOAT;
+        case NODE_INPUTTEXT: return VK_TEXT;
+        case NODE_INPUTTEXT_ML: return VK_TEXT;
+        case NODE_INPUTTEXT_HINT: return VK_TEXT;
+        case NODE_COMBO: return VK_INT;
+        case NODE_LISTBOX: return VK_INT;
+        case NODE_INPUTINT: return VK_INT;
+        case NODE_SLIDERINT: return VK_INT;
+        case NODE_DRAGINT: return VK_INT;
+        case NODE_RADIO: return VK_INT;
+        case NODE_CHECKBOX_FLAGS: return VK_INT;
+        case NODE_COLOREDIT3: return VK_VEC4;
+        case NODE_NUM2: return VK_VEC2;
+        case NODE_NUM3: return VK_VEC3;
+        case NODE_NUM4: return VK_VEC4;
+        default: return VK_NONE;
+    }
+}
+
+void CollectVars(const std::vector<Node>& list, std::vector<Var>& out, int* counter) {
+    for (size_t i = 0; i < list.size(); ++i) {
+        const Node& n = list[i];
+        int kind = KindOf(n.type);
+        if (n.type == NODE_WINDOW && n.closable) kind = VK_BOOL;   // 窗口的「是否打开」
+        if (kind != VK_NONE) {
+            std::string base;
+            if (n.type == NODE_WINDOW) {
+                base = "winOpen_" + std::to_string(n.id);
+            } else {
+                base = Sanitize(n.varName);
+                if (base.empty()) base = "var_" + std::to_string(n.id);
+            }
+            std::string name = base;
+            bool dup = true;
+            while (dup) {
+                dup = false;
+                for (size_t k = 0; k < out.size(); ++k) {
+                    if (out[k].name == name) {
+                        name = base + "_" + std::to_string(++(*counter));
+                        dup = true;
+                        break;
+                    }
+                }
+            }
+            Var v;
+            v.node = &n;
+            v.name = name;
+            v.kind = kind;
+            out.push_back(v);
+        }
+        CollectVars(n.children, out, counter);
+    }
+}
+
+std::string VarNameOf(const std::vector<Var>& vars, const Node& n) {
+    for (size_t i = 0; i < vars.size(); ++i) {
+        if (vars[i].node == &n) return vars[i].name;
+    }
+    return "var_x";
+}
+
+void AppendPad(std::string& out, int indent) {
+    for (int i = 0; i < indent; ++i) out += "    ";
+}
+
+void AppendComboArrays(std::string& out, const std::vector<Var>& vars) {
+    bool any = false;
+    for (size_t i = 0; i < vars.size(); ++i) {
+        if (vars[i].kind != VK_INT) continue;
+        int t = vars[i].node->type;
+        if (t != NODE_COMBO && t != NODE_LISTBOX) continue;
+        any = true;
+        out += "static const char* const kItems_" + vars[i].name + "[] = { ";
+        std::vector<std::string> items = SplitItems(*vars[i].node);
+        for (size_t k = 0; k < items.size(); ++k) {
+            if (k) out += ", ";
+            out += "\"" + Esc(items[k]) + "\"";
+        }
+        out += " };\n";
+    }
+    if (any) out += "\n";
+}
+
+void AppendStruct(std::string& out, const std::vector<Var>& vars, const std::string& name,
+                  const std::string& indent) {
+    out += indent + "struct " + name + " {\n";
+    if (vars.empty()) {
+        out += indent + "    bool placeholder = false; // 当前没有需要保存状态的控件\n";
+    }
+    for (size_t i = 0; i < vars.size(); ++i) {
+        const Var& v = vars[i];
+        const Node& n = *v.node;
+        switch (v.kind) {
+            case VK_BOOL: {
+                bool init = n.boolValue;
+                if (n.type == NODE_WINDOW) init = true;   // 窗口默认是打开的
+                out += indent + "    bool " + v.name + " = " + (init ? "true" : "false") + ";\n";
+                break;
+            }
+            case VK_FLOAT:
+                out += indent + "    float " + v.name + " = " + Num(n.sliderValue) + "f;\n";
+                break;
+            case VK_INT: {
+                int init = n.comboIndex;
+                if (n.type == NODE_INPUTINT || n.type == NODE_SLIDERINT || n.type == NODE_DRAGINT)
+                    init = n.intValue;
+                out += indent + "    int " + v.name + " = " + std::to_string(init) + ";\n";
+                break;
+            }
+            case VK_TEXT:
+                out += indent + "    char " + v.name + "[" + std::to_string(BufferSize(n)) + "] = \"\";\n";
+                break;
+            case VK_VEC2:
+                out += indent + "    float " + v.name + "[2] = { " + Num(n.vec[0]) + "f, " +
+                       Num(n.vec[1]) + "f };\n";
+                break;
+            case VK_VEC3:
+                if (n.type == NODE_COLOREDIT3) {
+                    out += indent + "    float " + v.name + "[3] = { " + Rgb3(n.color) + " };\n";
+                } else {
+                    out += indent + "    float " + v.name + "[3] = { " + Num(n.vec[0]) + "f, " +
+                           Num(n.vec[1]) + "f, " + Num(n.vec[2]) + "f };\n";
+                }
+                break;
+            case VK_VEC4:
+                if (n.type == NODE_COLOREDIT3) {
+                    out += indent + "    float " + v.name + "[4] = { " + Rgb3(n.color) +
+                           ", 1.00f };\n";
+                } else {
+                    out += indent + "    float " + v.name + "[4] = { " + Num(n.vec[0]) + "f, " +
+                           Num(n.vec[1]) + "f, " + Num(n.vec[2]) + "f, " + Num(n.vec[3]) + "f };\n";
+                }
+                break;
+            default:
+                break;
+        }
+    }
+    out += indent + "};\n\n";
+}
+
+std::string WindowFlags(const Node& n) {
+    std::string f;
+    auto add = [&](const char* flag) {
+        if (!f.empty()) f += " | ";
+        f += flag;
+    };
+    if (n.noTitleBar) add("ImGuiWindowFlags_NoTitleBar");
+    if (n.noResize) add("ImGuiWindowFlags_NoResize");
+    if (n.noCollapse) add("ImGuiWindowFlags_NoCollapse");
+    if (n.noMove) add("ImGuiWindowFlags_NoMove");
+    if (n.noScrollbar) add("ImGuiWindowFlags_NoScrollbar");
+    if (n.autoResize) add("ImGuiWindowFlags_AlwaysAutoResize");
+    if (!n.children.empty() && n.children[0].type == NODE_MENU_BAR) add("ImGuiWindowFlags_MenuBar");
+    return f;
+}
+
+void EmitNode(std::string& out, const Node& n, int indent, const std::vector<Var>& vars,
+              const std::string& stateVar) {
+    std::string p;
+    for (int i = 0; i < indent; ++i) p += "    ";
+
+    std::string labelId = Esc(n.label) + "##" + std::to_string(n.id);
+    std::string sr = stateVar + ".";
+
+    if (n.disabled) out += p + "ImGui::BeginDisabled();\n";
+
+    switch (n.type) {
+        case NODE_WINDOW: {
+            if (!n.autoResize) {
+                out += p + "ImGui::SetNextWindowSize(ImVec2(" + Num(n.width) + "f, " + Num(n.height) +
+                       "f), ImGuiCond_FirstUseEver);\n";
+            }
+            if (n.alpha < 1.0f) {
+                out += p + "ImGui::SetNextWindowBgAlpha(" + Num(n.alpha) + "f);\n";
+            }
+            std::string flags = WindowFlags(n);
+            out += p + "ImGui::Begin(\"" + Esc(n.label) + "###" + std::to_string(n.id) + "\", ";
+            if (n.closable) out += "&" + sr + VarNameOf(vars, n);
+            else            out += "nullptr";
+            if (!flags.empty()) out += ", " + flags;
+            out += ");\n";
+            for (size_t i = 0; i < n.children.size(); ++i) {
+                EmitNode(out, n.children[i], indent + 1, vars, stateVar);
+            }
+            out += p + "ImGui::End();\n";
+            break;
+        }
+        case NODE_TEXT:
+            out += p + "ImGui::TextUnformatted(\"" + Esc(n.label) + "\");\n";
+            break;
+
+        case NODE_TEXT_COLORED:
+            out += p + "ImGui::TextColored(ImVec4(" + Rgb3(n.color) + ", 1.00f), \"" +
+                   Esc(n.label) + "\");\n";
+            break;
+
+        case NODE_BULLET:
+            out += p + "ImGui::BulletText(\"" + Esc(n.label) + "\");\n";
+            break;
+
+        case NODE_BUTTON:
+            out += p + "if (ImGui::Button(\"" + labelId + "\", ImVec2(" + Num(n.width) + "f, " +
+                   Num(n.height) + "f))) {\n";
+            out += p + "    // TODO: 点击逻辑写在这里\n";
+            out += p + "}\n";
+            break;
+
+        case NODE_CHECKBOX:
+            out += p + "ImGui::Checkbox(\"" + labelId + "\", &" + sr +
+                   VarNameOf(vars, n) + ");\n";
+            break;
+
+        case NODE_SLIDER:
+            out += p + "ImGui::SliderFloat(\"" + labelId + "\", &" + sr + VarNameOf(vars, n) +
+                   ", " + Num(n.sliderMin) + "f, " + Num(n.sliderMax) + "f);\n";
+            break;
+
+        case NODE_INPUTTEXT: {
+            std::string name = VarNameOf(vars, n);
+            out += p + "ImGui::InputText(\"" + labelId + "\", " + sr + name + ", IM_ARRAYSIZE(" +
+                   sr + name + "));\n";
+            break;
+        }
+
+        case NODE_COMBO: {
+            std::string name = VarNameOf(vars, n);
+            out += p + "ImGui::Combo(\"" + labelId + "\", &" + sr + name + ", kItems_" + name +
+                   ", IM_ARRAYSIZE(kItems_" + name + "));\n";
+            break;
+        }
+
+        case NODE_COLOREDIT3: {
+            std::string name = VarNameOf(vars, n);
+            const char* api = "ImGui::ColorEdit3";
+            if (n.aux == 1) api = "ImGui::ColorEdit4";
+            else if (n.aux == 2) api = "ImGui::ColorPicker3";
+            else if (n.aux == 3) api = "ImGui::ColorPicker4";
+            out += p + std::string(api) + "(\"" + labelId + "\", " + sr + name + ");\n";
+            break;
+        }
+
+        case NODE_SEPARATOR:
+            out += p + "ImGui::Separator();\n";
+            break;
+
+        case NODE_SPACING:
+            out += p + "ImGui::Spacing();\n";
+            break;
+
+        case NODE_SAME_LINE:
+            out += p + "ImGui::SameLine();\n";
+            break;
+
+        case NODE_HEADER:
+            out += p + "if (ImGui::CollapsingHeader(\"" + labelId + "\")) {\n";
+            for (size_t i = 0; i < n.children.size(); ++i) {
+                EmitNode(out, n.children[i], indent + 1, vars, stateVar);
+            }
+            out += p + "}\n";
+            break;
+
+        case NODE_INDENT:
+            out += p + "ImGui::Indent();\n";
+            for (size_t i = 0; i < n.children.size(); ++i) {
+                EmitNode(out, n.children[i], indent + 1, vars, stateVar);
+            }
+            out += p + "ImGui::Unindent();\n";
+            break;
+
+        case NODE_DRAGFLOAT: {
+            float sp = n.step > 0.0f ? n.step : 1.0f;
+            out += p + "ImGui::DragFloat(\"" + labelId + "\", &" + sr + VarNameOf(vars, n) + ", " +
+                   Num(sp) + "f, " + Num(n.sliderMin) + "f, " + Num(n.sliderMax) + "f);\n";
+            break;
+        }
+
+        case NODE_INPUTINT: {
+            int sp = (int)(n.step > 0.0f ? n.step : 1.0f);
+            out += p + "ImGui::InputInt(\"" + labelId + "\", &" + sr + VarNameOf(vars, n) + ", " +
+                   std::to_string(sp) + ");\n";
+            break;
+        }
+
+        case NODE_RADIO: {
+            std::vector<std::string> items = SplitItems(n);
+            std::string name = VarNameOf(vars, n);
+            for (size_t i = 0; i < items.size(); ++i) {
+                if (i > 0) out += p + "ImGui::SameLine();\n";
+                out += p + "ImGui::RadioButton(\"" + Esc(items[i]) + "\", &" + sr + name + ", " +
+                       std::to_string(i) + ");\n";
+            }
+            break;
+        }
+
+        case NODE_TABLE: {
+            int cols = n.cols < 1 ? 1 : (n.cols > 16 ? 16 : n.cols);
+            out += p + "if (ImGui::BeginTable(\"tbl##" + std::to_string(n.id) + "\", " +
+                   std::to_string(cols) + ")) {\n";
+            for (size_t i = 0; i < n.children.size(); ++i) {
+                out += p + "    ImGui::TableNextColumn();\n";
+                EmitNode(out, n.children[i], indent + 2, vars, stateVar);
+            }
+            out += p + "    ImGui::EndTable();\n";
+            out += p + "}\n";
+            break;
+        }
+
+        case NODE_TREE:
+            out += p + "if (ImGui::TreeNode(\"" + labelId + "\")) {\n";
+            for (size_t i = 0; i < n.children.size(); ++i) {
+                EmitNode(out, n.children[i], indent + 1, vars, stateVar);
+            }
+            out += p + "    ImGui::TreePop();\n";
+            out += p + "}\n";
+            break;
+
+        case NODE_TABBAR: {
+            out += p + "if (ImGui::BeginTabBar(\"tabs##" + std::to_string(n.id) + "\")) {\n";
+            for (size_t i = 0; i < n.children.size(); ++i) {
+                const Node& child = n.children[i];
+                out += p + "    if (ImGui::BeginTabItem(\"" + Esc(child.label) + "###tab" +
+                       std::to_string(child.id) + "\")) {\n";
+                if (kNodeTypes[child.type].container) {
+                    for (size_t k = 0; k < child.children.size(); ++k) {
+                        EmitNode(out, child.children[k], indent + 3, vars, stateVar);
+                    }
+                } else {
+                    EmitNode(out, child, indent + 3, vars, stateVar);
+                }
+                out += p + "        ImGui::EndTabItem();\n";
+                out += p + "    }\n";
+            }
+            out += p + "    ImGui::EndTabBar();\n";
+            out += p + "}\n";
+            break;
+        }
+
+        case NODE_PROGRESSBAR:
+            out += p + "ImGui::ProgressBar(" + sr + VarNameOf(vars, n) + ", ImVec2(" +
+                   Num(n.width) + "f, 0.0f), nullptr);\n";
+            break;
+
+        case NODE_TEXTWRAP:
+            out += p + "ImGui::PushTextWrapPos(0.0f);\n";
+            out += p + "ImGui::TextUnformatted(\"" + Esc(n.label) + "\");\n";
+            out += p + "ImGui::PopTextWrapPos();\n";
+            break;
+
+        case NODE_INPUTFLOAT: {
+            float sp = n.step > 0.0f ? n.step : 0.1f;
+            out += p + "ImGui::InputFloat(\"" + labelId + "\", &" + sr + VarNameOf(vars, n) + ", " +
+                   Num(sp) + "f);\n";
+            break;
+        }
+
+        case NODE_SLIDERINT: {
+            int lo = (int)n.sliderMin, hi = (int)n.sliderMax;
+            if (hi <= lo) hi = lo + 100;
+            out += p + "ImGui::SliderInt(\"" + labelId + "\", &" + sr + VarNameOf(vars, n) + ", " +
+                   std::to_string(lo) + ", " + std::to_string(hi) + ");\n";
+            break;
+        }
+
+        case NODE_DRAGINT: {
+            int lo = (int)n.sliderMin, hi = (int)n.sliderMax;
+            if (hi <= lo) hi = lo + 100;
+            float sp = n.step > 0.0f ? n.step : 1.0f;
+            out += p + "ImGui::DragInt(\"" + labelId + "\", &" + sr + VarNameOf(vars, n) + ", " +
+                   Num(sp) + "f, " + std::to_string(lo) + ", " + std::to_string(hi) + ");\n";
+            break;
+        }
+
+        case NODE_SELECTABLE:
+            out += p + "ImGui::Selectable(\"" + labelId + "\", &" + sr + VarNameOf(vars, n) + ");\n";
+            break;
+
+        case NODE_LISTBOX: {
+            std::string name = VarNameOf(vars, n);
+            out += p + "if (ImGui::BeginListBox(\"" + labelId + "\", ImVec2(" + Num(n.width) + "f, " +
+                   Num(n.height) + "f))) {\n";
+            out += p + "    for (int i = 0; i < IM_ARRAYSIZE(kItems_" + name + "); ++i)\n";
+            out += p + "        if (ImGui::Selectable(kItems_" + name + "[i], " + sr + name +
+                   " == i)) " + sr + name + " = i;\n";
+            out += p + "    ImGui::EndListBox();\n";
+            out += p + "}\n";
+            break;
+        }
+
+        case NODE_PLOTLINES: {
+            int count = n.cols;
+            if (count < 6) count = 6;
+            if (count > 64) count = 64;
+            std::string id = std::to_string(n.id);
+            out += p + "{\n";
+            out += p + "    static float kPlot_" + id + "[" + std::to_string(count) + "] = { ";
+            for (int i = 0; i < count; ++i) {
+                float v = 0.5f + 0.45f * sinf((float)i * 0.32f);
+                if (i) out += ", ";
+                char buf[32];
+                snprintf(buf, sizeof(buf), "%.3f", (double)v);
+                out += buf;
+            }
+            out += " };\n";
+            out += p + "    " + (n.aux == 1 ? "ImGui::PlotHistogram" : "ImGui::PlotLines") +
+                   "(\"" + labelId + "\", kPlot_" + id + ", " +
+                   std::to_string(count) + ", 0, nullptr, 0.0f, 1.0f, ImVec2(" + Num(n.width) + "f, " +
+                   Num(n.height) + "f));\n";
+            out += p + "}\n";
+            break;
+        }
+
+        case NODE_CHILD: {
+            bool dim = (n.alpha < 1.0f);
+            if (dim) {
+                out += p + "ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(" +
+                       Num(0.08f) + "f, " + Num(0.09f) + "f, " + Num(0.11f) + "f, " +
+                       Num(n.alpha) + "f));\n";
+            }
+            out += p + "ImGui::BeginChild(\"child##" + std::to_string(n.id) + "\", ImVec2(" +
+                   Num(n.width) + "f, " + Num(n.height) + "f), ImGuiChildFlags_Borders);\n";
+            for (size_t i = 0; i < n.children.size(); ++i)
+                EmitNode(out, n.children[i], indent + 1, vars, stateVar);
+            out += p + "ImGui::EndChild();\n";
+            if (dim) out += p + "ImGui::PopStyleColor();\n";
+            break;
+        }
+
+        case NODE_GROUP:
+            out += p + "ImGui::BeginGroup();\n";
+            for (size_t i = 0; i < n.children.size(); ++i)
+                EmitNode(out, n.children[i], indent + 1, vars, stateVar);
+            out += p + "ImGui::EndGroup();\n";
+            break;
+
+        case NODE_TEXT_DISABLED:
+            out += p + "ImGui::TextDisabled(\"" + Esc(n.label) + "\");\n";
+            break;
+
+        case NODE_LABEL_TEXT: {
+            std::string val = n.extra.empty() ? n.label : n.extra;
+            out += p + "ImGui::LabelText(\"" + Esc(n.label) + "\", \"%s\", \"" + Esc(val) + "\");\n";
+            break;
+        }
+
+        case NODE_IMAGE:
+            out += p + "// tex 换成你自己的 OpenGL 纹理 id\n";
+            out += p + "ImGui::Image((ImTextureID)(intptr_t)tex, ImVec2(" + Num(n.width) + "f, " +
+                   Num(n.height) + "f));\n";
+            break;
+
+        case NODE_IMAGE_BUTTON:
+            out += p + "// tex 换成你自己的 OpenGL 纹理 id\n";
+            out += p + "if (ImGui::ImageButton(\"imgbtn##" + std::to_string(n.id) +
+                   "\", (ImTextureID)(intptr_t)tex, ImVec2(" + Num(n.width) + "f, " + Num(n.height) +
+                   "f))) { /* 点击逻辑 */ }\n";
+            break;
+
+        case NODE_ARROW_BUTTON: {
+            static const char* dirs[4] = {"ImGuiDir_Up", "ImGuiDir_Down", "ImGuiDir_Left", "ImGuiDir_Right"};
+            int d = n.aux;
+            if (d < 0 || d > 3) d = 0;
+            out += p + "ImGui::ArrowButton(\"##arrow" + std::to_string(n.id) + "\", " +
+                   dirs[d] + ");\n";
+            break;
+        }
+
+        case NODE_INVISIBLE_BTN:
+            out += p + "if (ImGui::InvisibleButton(\"inv##" + std::to_string(n.id) + "\", ImVec2(" +
+                   Num(n.width) + "f, " + Num(n.height) + "f))) { /* 点这片区域算点中 */ }\n";
+            break;
+
+        case NODE_COLOR_BUTTON:
+            out += p + "ImGui::ColorButton(\"cb##" + std::to_string(n.id) + "\", ImVec4(" +
+                   Rgb3(n.color) + ", 1.00f), ImGuiColorEditFlags_None, ImVec2(" + Num(n.width) +
+                   "f, " + Num(n.height) + "f));\n";
+            break;
+
+        case NODE_CHECKBOX_FLAGS: {
+            int bit = n.aux;
+            if (bit < 0) bit = 0;
+            if (bit > 30) bit = 30;
+            out += p + "ImGui::CheckboxFlags(\"" + labelId + "\", &" + sr + VarNameOf(vars, n) +
+                   ", 1 << " + std::to_string(bit) + ");\n";
+            break;
+        }
+
+        case NODE_MENU_BAR:
+            out += p + "if (ImGui::BeginMenuBar()) {\n";
+            for (size_t i = 0; i < n.children.size(); ++i)
+                EmitNode(out, n.children[i], indent + 1, vars, stateVar);
+            out += p + "    ImGui::EndMenuBar();\n";
+            out += p + "}\n";
+            break;
+
+        case NODE_MENU:
+            out += p + "if (ImGui::BeginMenu(\"" + Esc(n.label.empty() ? "菜单" : n.label) + "\")) {\n";
+            for (size_t i = 0; i < n.children.size(); ++i)
+                EmitNode(out, n.children[i], indent + 1, vars, stateVar);
+            out += p + "    ImGui::EndMenu();\n";
+            out += p + "}\n";
+            break;
+
+        case NODE_MENU_ITEM:
+            out += p + "if (ImGui::MenuItem(\"" + Esc(n.label.empty() ? "菜单项" : n.label) +
+                   "\", nullptr, &" + sr + VarNameOf(vars, n) + ")) { /* 点中逻辑 */ }\n";
+            break;
+
+        case NODE_INPUTTEXT_ML:
+            out += p + "ImGui::InputTextMultiline(\"" + labelId + "\", " + sr + VarNameOf(vars, n) +
+                   ", IM_ARRAYSIZE(" + sr + VarNameOf(vars, n) + "), ImVec2(" + Num(n.width) + "f, " +
+                   Num(n.height) + "f));\n";
+            break;
+
+        case NODE_INPUTTEXT_HINT: {
+            std::string hint = n.extra.empty() ? "请输入…" : n.extra;
+            out += p + "ImGui::InputTextWithHint(\"" + labelId + "\", \"" + Esc(hint) + "\", " +
+                   sr + VarNameOf(vars, n) + ", IM_ARRAYSIZE(" + sr + VarNameOf(vars, n) + "));\n";
+            break;
+        }
+
+        case NODE_NUM2:
+        case NODE_NUM3:
+        case NODE_NUM4: {
+            int cnt = (n.type == NODE_NUM2) ? 2 : (n.type == NODE_NUM3) ? 3 : 4;
+            std::string api = (n.aux == 1) ? "ImGui::SliderFloat" : (n.aux == 2) ? "ImGui::InputFloat"
+                                                                                 : "ImGui::DragFloat";
+            api += std::to_string(cnt);
+            std::string args = "\"" + labelId + "\", " + sr + VarNameOf(vars, n);
+            if (n.aux == 1) {
+                args += ", " + Num(n.sliderMin) + "f, " + Num(n.sliderMax) + "f";
+            } else if (n.aux == 2) {
+                args += ", \"%.2f\"";
+            } else {
+                args += ", " + Num(n.step > 0.0f ? n.step : 1.0f) + "f";
+            }
+            out += p + api + "(" + args + ");\n";
+            break;
+        }
+
+        case NODE_SLIDER_ANGLE: {
+            float lo = n.sliderMin, hi = n.sliderMax;
+            if (hi <= lo) { lo = -360.0f; hi = 360.0f; }
+            out += p + "ImGui::SliderAngle(\"" + labelId + "\", &" + sr + VarNameOf(vars, n) + ", " +
+                   Num(lo) + "f, " + Num(hi) + "f, \"%.0f deg\");\n";
+            break;
+        }
+
+        case NODE_CODE: {
+            if (n.extra.empty()) {
+                out += p + "// （代码行为空）\n";
+            } else {
+                size_t start = 0;
+                while (start <= n.extra.size()) {
+                    size_t nl = n.extra.find('\n', start);
+                    std::string line = (nl == std::string::npos) ? n.extra.substr(start)
+                                                                : n.extra.substr(start, nl - start);
+                    if (!line.empty()) out += p + line + "\n";
+                    if (nl == std::string::npos) break;
+                    start = nl + 1;
+                }
+            }
+            break;
+        }
+
+        case NODE_DUMMY:
+            out += p + "ImGui::Dummy(ImVec2(" + Num(n.width) + "f, " + Num(n.height) + "f));\n";
+            break;
+
+        case NODE_NEWLINE:
+            out += p + "ImGui::NewLine();\n";
+            break;
+
+        case NODE_ALIGN_TEXT:
+            out += p + "ImGui::AlignTextToFramePadding();\n";
+            break;
+
+        default:
+            break;
+    }
+
+    if (n.disabled) out += p + "ImGui::EndDisabled();\n";
+    if (!n.tip.empty()) out += p + "ImGui::SetItemTooltip(\"" + Esc(n.tip) + "\");\n";
+}
+
+bool HasRootWindow(const std::vector<Node>& roots) {
+    for (size_t i = 0; i < roots.size(); ++i) {
+        if (roots[i].type == NODE_WINDOW) return true;
+    }
+    return false;
+}
+
+bool HasImageDeep(const std::vector<Node>& list) {
+    for (size_t i = 0; i < list.size(); ++i) {
+        if (list[i].type == NODE_IMAGE || list[i].type == NODE_IMAGE_BUTTON) return true;
+        if (HasImageDeep(list[i].children)) return true;
+    }
+    return false;
+}
+
+void AppendDrawBody(std::string& out, const std::vector<Node>& roots, const std::vector<Var>& vars,
+                    const std::string& stateVar) {
+    if (HasImageDeep(roots)) {
+        out += "    // 图片控件用的纹理：换成你自己 load 出来的 OpenGL 纹理 id\n";
+        out += "    ImTextureID tex = (ImTextureID)(intptr_t)0;\n";
+    }
+    if (!HasRootWindow(roots)) {
+        out += "    // 顶层没有窗口控件，自动包一层，保证界面可见\n";
+        out += "    ImGui::Begin(\"ImGui 菜单\");\n";
+        for (size_t i = 0; i < roots.size(); ++i) {
+            EmitNode(out, roots[i], 2, vars, stateVar);
+        }
+        out += "    ImGui::End();\n";
+    } else {
+        for (size_t i = 0; i < roots.size(); ++i) {
+            EmitNode(out, roots[i], 1, vars, stateVar);
+        }
+    }
+}
+
+std::string BuildDemoMain() {
+    std::string s;
+    s += "\n// ------------------------- 程序入口（示例骨架） -------------------------\n";
+    s += "static void glfw_error_callback(int error, const char* description) {\n";
+    s += "    fprintf(stderr, \"GLFW Error %d: %s\\n\", error, description);\n";
+    s += "}\n\n";
+    s += "int main(int, char**) {\n";
+    s += "    glfwSetErrorCallback(glfw_error_callback);\n";
+    s += "    if (!glfwInit()) return 1;\n\n";
+    s += "    const char* glsl_version = \"#version 130\";\n";
+    s += "    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);\n";
+    s += "    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);\n";
+    s += "    GLFWwindow* window = glfwCreateWindow(960, 640, \"ImGui Menu Demo\", nullptr, nullptr);\n";
+    s += "    if (window == nullptr) return 1;\n";
+    s += "    glfwMakeContextCurrent(window);\n";
+    s += "    glfwSwapInterval(1);\n\n";
+    s += "    IMGUI_CHECKVERSION();\n";
+    s += "    ImGui::CreateContext();\n";
+    s += "    ImGui::StyleColorsDark();\n";
+    s += "    ImGui_ImplGlfw_InitForOpenGL(window, true);\n";
+    s += "    ImGui_ImplOpenGL3_Init(glsl_version);\n\n";
+    s += "    while (!glfwWindowShouldClose(window)) {\n";
+    s += "        glfwPollEvents();\n";
+    s += "        ImGui_ImplOpenGL3_NewFrame();\n";
+    s += "        ImGui_ImplGlfw_NewFrame();\n";
+    s += "        ImGui::NewFrame();\n\n";
+    s += "        DrawMenu();\n\n";
+    s += "        ImGui::Render();\n";
+    s += "        int display_w = 0, display_h = 0;\n";
+    s += "        glfwGetFramebufferSize(window, &display_w, &display_h);\n";
+    s += "        glViewport(0, 0, display_w, display_h);\n";
+    s += "        glClearColor(0.11f, 0.11f, 0.12f, 1.0f);\n";
+    s += "        glClear(GL_COLOR_BUFFER_BIT);\n";
+    s += "        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());\n";
+    s += "        glfwSwapBuffers(window);\n";
+    s += "    }\n\n";
+    s += "    ImGui_ImplOpenGL3_Shutdown();\n";
+    s += "    ImGui_ImplGlfw_Shutdown();\n";
+    s += "    ImGui::DestroyContext();\n\n";
+    s += "    glfwDestroyWindow(window);\n";
+    s += "    glfwTerminate();\n";
+    s += "    return 0;\n";
+    s += "}\n";
+    return s;
+}
+
+}  // namespace
+
+// ------------------------- 导出前自检 -------------------------
+std::vector<std::string> Validate(const std::vector<Node>& roots) {
+    std::vector<std::string> issues;
+    if (roots.empty()) {
+        issues.push_back("画布是空的，导出的代码不会绘制任何内容。");
+        return issues;
+    }
+
+    std::vector<const Node*> all;
+    struct Walk {
+        static void Run(const std::vector<Node>& list, std::vector<const Node*>& out) {
+            for (size_t i = 0; i < list.size(); ++i) {
+                out.push_back(&list[i]);
+                Run(list[i].children, out);
+            }
+        }
+    };
+    Walk::Run(roots, all);
+
+    std::vector<std::string> names;
+    for (size_t i = 0; i < all.size(); ++i) {
+        const Node& n = *all[i];
+        if (n.label.empty() && KindOf(n.type) == VK_NONE && n.type != NODE_SEPARATOR &&
+            n.type != NODE_SPACING && n.type != NODE_SAME_LINE) {
+            issues.push_back(std::string("「") + kNodeTypes[n.type].name + "」的标签为空。");
+        }
+        if (n.type == NODE_SLIDER && n.sliderMin >= n.sliderMax) {
+            issues.push_back("滑动条「" + n.label + "」最小值不小于最大值，拖不动。");
+        }
+        if (n.type == NODE_COMBO && SplitItems(n).size() < 2) {
+            issues.push_back("下拉框「" + n.label + "」至少需要 2 个选项。");
+        }
+        if (KindOf(n.type) != VK_NONE) {
+            std::string base = Sanitize(n.varName);
+            if (base.empty()) base = "var_" + std::to_string(n.id);
+            for (size_t k = 0; k < names.size(); ++k) {
+                if (names[k] == base) {
+                    issues.push_back("变量名「" + base + "」重复，导出时会自动加后缀。");
+                    break;
+                }
+            }
+            names.push_back(base);
+        }
+    }
+    return issues;
+}
+
+// ------------------------- 样式代码 -------------------------
+std::string StyleCode(const EditorStyle& st) {
+    std::string out;
+    out += "ImGuiStyle& style = ImGui::GetStyle();\n";
+    out += "style.WindowRounding = " + Num(st.windowRounding) + "f;\n";
+    out += "style.FrameRounding  = " + Num(st.frameRounding) + "f;\n";
+    out += "style.ChildRounding  = " + Num(st.childRounding) + "f;\n";
+    out += "style.TabRounding    = " + Num(st.tabRounding) + "f;\n";
+    out += "style.PopupRounding  = " + Num(st.popupRounding) + "f;\n";
+    out += "style.ItemSpacing    = ImVec2(" + Num(st.itemSpacingX) + "f, " + Num(st.itemSpacingY) + "f);\n";
+    out += "style.WindowPadding  = ImVec2(" + Num(st.windowPaddingX) + "f, " + Num(st.windowPaddingY) + "f);\n";
+    out += "style.Colors[ImGuiCol_WindowBg] = ImVec4(" + Num(st.windowBg.x) + "f, " + Num(st.windowBg.y) + "f, " + Num(st.windowBg.z) + "f, 1.00f);\n";
+    out += "style.Colors[ImGuiCol_ChildBg]  = ImVec4(" + Num(st.childBg.x) + "f, " + Num(st.childBg.y) + "f, " + Num(st.childBg.z) + "f, 1.00f);\n";
+    out += "style.Colors[ImGuiCol_Text]     = ImVec4(" + Num(st.text.x) + "f, " + Num(st.text.y) + "f, " + Num(st.text.z) + "f, 1.00f);\n";
+    out += "style.Colors[ImGuiCol_Border]   = ImVec4(" + Num(st.border.x) + "f, " + Num(st.border.y) + "f, " + Num(st.border.z) + "f, 1.00f);\n";
+    out += "style.Colors[ImGuiCol_Button]   = ImVec4(" + Num(st.accent.x) + "f, " + Num(st.accent.y) + "f, " + Num(st.accent.z) + "f, 1.00f);\n";
+    out += "style.Colors[ImGuiCol_CheckMark] = style.Colors[ImGuiCol_Button];\n";
+    return out;
+}
+
+// 把多行样式代码按 indent 缩进后拼进去
+static void AppendStyled(std::string& out, const EditorStyle* st, int indent) {
+    if (!st) return;
+    std::string p;
+    for (int i = 0; i < indent; ++i) p += "    ";
+    std::string code = StyleCode(*st);
+    // 按行加前缀
+    size_t start = 0;
+    std::vector<std::string> lines;
+    while (start < code.size()) {
+        size_t nl = code.find('\n', start);
+        if (nl == std::string::npos) { lines.push_back(code.substr(start)); break; }
+        lines.push_back(code.substr(start, nl - start));
+        start = nl + 1;
+    }
+    for (size_t i = 0; i < lines.size(); ++i) {
+        out += p + lines[i] + "\n";
+    }
+}
+
+// ------------------------- 片段 -------------------------
+std::string Snippet(const std::vector<Node>& roots, const EditorStyle* st) {
+    std::vector<Var> vars;
+    int counter = 1;
+    CollectVars(roots, vars, &counter);
+
+    std::string out;
+    out += "// ============================================================\n";
+    out += "// ImGui 菜单代码片段（由 ImGui 原生可视化编辑器生成）\n";
+    out += "// 依赖库：Dear ImGui\n";
+    out += "// ============================================================\n";
+    out += "#include <imgui.h>\n";
+    out += "#include <cstdint>   // Image/ImageButton 里的纹理 id 强转要用\n\n";
+    AppendComboArrays(out, vars);
+    AppendStruct(out, vars, "MenuState", "");
+    out += "static MenuState g;\n\n";
+    out += "void DrawMenu() {\n";
+    if (st) {
+        out += "    // 样式（来自编辑器的样式面板），只初始化一次\n";
+        out += "    static bool styled = false;\n";
+        out += "    if (!styled) {\n";
+        out += "        styled = true;\n";
+        AppendStyled(out, st, 2);
+        out += "    }\n\n";
+    }
+    AppendDrawBody(out, roots, vars, "g");
+    out += "}\n";
+    return out;
+}
+
+// ------------------------- 完整示例 -------------------------
+std::string FullDemo(const std::vector<Node>& roots, const EditorStyle* st) {
+    std::vector<Var> vars;
+    int counter = 1;
+    CollectVars(roots, vars, &counter);
+
+    std::string out;
+    out += "// ============================================================\n";
+    out += "// ImGui 菜单完整示例（由 ImGui 原生可视化编辑器生成）\n";
+    out += "// 依赖：Dear ImGui + imgui_impl_glfw + imgui_impl_opengl3 + GLFW3\n";
+    out += "// g++ imgui_menu_demo.cpp imgui.cpp imgui_draw.cpp imgui_widgets.cpp \\\n";
+    out += "//     imgui_tables.cpp backends/imgui_impl_glfw.cpp \\\n";
+    out += "//     backends/imgui_impl_opengl3.cpp -lglfw -lGL -ldl -o demo\n";
+    out += "// ============================================================\n";
+    out += "#include <stdio.h>\n";
+    out += "#include \"imgui.h\"\n";
+    out += "#include \"imgui_impl_glfw.h\"\n";
+    out += "#include \"imgui_impl_opengl3.h\"\n";
+    out += "#include <GLFW/glfw3.h>\n";
+    out += "#include <GL/gl.h>\n";
+    out += "#include <cstdint>\n\n";
+    AppendComboArrays(out, vars);
+    AppendStruct(out, vars, "MenuState", "");
+    out += "static MenuState g;\n\n";
+    out += "void DrawMenu() {\n";
+    if (st) {
+        out += "    // 样式（来自编辑器的样式面板），只初始化一次\n";
+        out += "    static bool styled = false;\n";
+        out += "    if (!styled) {\n";
+        out += "        styled = true;\n";
+        AppendStyled(out, st, 2);
+        out += "    }\n\n";
+    }
+    AppendDrawBody(out, roots, vars, "g");
+    out += "}\n";
+    out += BuildDemoMain();
+    return out;
+}
+
+// ------------------------- 模块化 -------------------------
+std::string ModuleHeader(const std::vector<Node>& roots) {
+    std::vector<Var> vars;
+    int counter = 1;
+    CollectVars(roots, vars, &counter);
+
+    std::string out;
+    out += "// ============================================================\n";
+    out += "// imgui_menu.h（由 ImGui 原生可视化编辑器生成）\n";
+    out += "// 用法：与 imgui_menu.cpp 一起加入工程，每帧调用 ImGuiMenu::Draw(ImGuiMenu::g_state)\n";
+    out += "// ============================================================\n";
+    out += "#pragma once\n";
+    out += "#include <imgui.h>\n";
+    out += "#include <cstdint>\n\n";
+    out += "namespace ImGuiMenu {\n\n";
+    AppendStruct(out, vars, "State", "    ");
+    out += "void Draw(State& s);\n\n";
+    out += "extern State g_state;\n\n";
+    out += "} // namespace ImGuiMenu\n";
+    return out;
+}
+
+std::string ModuleSource(const std::vector<Node>& roots) {
+    std::vector<Var> vars;
+    int counter = 1;
+    CollectVars(roots, vars, &counter);
+
+    std::string out;
+    out += "// ============================================================\n";
+    out += "// imgui_menu.cpp（由 ImGui 原生可视化编辑器生成）\n";
+    out += "// ============================================================\n";
+    out += "#include \"imgui_menu.h\"\n\n";
+    out += "namespace ImGuiMenu {\n\n";
+    AppendComboArrays(out, vars);
+    out += "State g_state;\n\n";
+    out += "void Draw(State& s) {\n";
+    AppendDrawBody(out, roots, vars, "s");
+    out += "}\n\n";
+    out += "} // namespace ImGuiMenu\n";
+    return out;
+}
+
+}  // namespace codegen

@@ -1,0 +1,91 @@
+plugins {
+    id 'com.android.application' version '8.5.2'
+}
+
+android {
+    namespace 'com.imgui.nativeeditor'
+    compileSdk 34
+
+    // 用你本机 NDK 的版本号；r27c 就是这个。写错了 gradle 会提示"NDK not found"，
+    // 直接改成 sdk/ndk/ 下的目录名即可，或者删掉这行让它用默认的。
+    ndkVersion '27.2.12479018'
+
+    defaultConfig {
+        applicationId 'com.imgui.nativeeditor'
+        minSdk 26
+        targetSdk 33
+        versionCode 2
+        versionName '1.2'
+
+        // 只出 arm64。要给老 32 位设备也出，把 'armeabi-v7a' 加进这个列表
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+
+        externalNativeBuild {
+            cmake {
+                // 和 build.sh 里的 -static-libstdc++ 等价：libc++ 静态链进来，
+                // 避免个别 ROM 的 libc++_shared.so 版本不一致
+                arguments '-DANDROID_STL=c++_static'
+                cppFlags '-std=c++17'
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path 'CMakeLists.txt'
+            // version '3.22.1'   // 需要的话写死，默认用 SDK 里的 cmake
+        }
+    }
+
+    // 现有目录不是标准 AGP 布局（src/main/java、src/main/res…），
+    // 这里直接重定向，一个文件都不用挪
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = ['src/java']
+            res.srcDirs = ['res']
+            // so 由 CMake 产出，这里不需要 jniLibs 目录
+            jniLibs.srcDirs = []
+        }
+    }
+
+    buildFeatures {
+        buildConfig false
+        aidl false
+        renderScript false
+        shaders false
+        prefab false
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // 和 build.sh 一致：so 解压安装（extractNativeLibs=true），
+    // 老一点的 ROM 直接从 apk 里 mmap 未解压的 so 有时会失败
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+            debuggable true
+        }
+        release {
+            minifyEnabled false
+            // 默认用 debug 签名，保证 installDebug / installRelease 都能装上；
+            // 真要发布就换成自己的 keystore（见 README）
+            signingConfig signingConfigs.getByName('debug')
+        }
+    }
+
+    // ★ 关键：build.sh 用的是 build/ 目录，gradle 默认也用 build/，
+    //   两条链路会互相清对方的中间产物，所以这里换个名字
+    buildDir = 'build-gradle'
+}

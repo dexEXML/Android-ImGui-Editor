@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  EditorActivity 继承 NativeActivity（native 渲染 + libimgui_editor.so 不变），
+  但带了一个极小的 Java 壳：里面放一个 2x2 透明的 EditText 当“输入代理”，
+  让系统输入法（含中文拼音）有地方上屏，文本再由 JNI 回传给 native。
+  这个壳只有 1 个 class，用 ECJ + d8 编成 classes.dex，全程不需要 Android SDK。
+-->
+<!-- 注意：这里故意不写 package / versionCode / versionName。
+     gradle 用 namespace + defaultConfig 提供；build.sh 用 aapt2 命令行参数提供。
+     AGP 8 起 manifest 里带 package 会直接报错，所以两边都走参数化。 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="33" />
+
+    <application
+        android:label="ImGui 编辑器"
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false">
+
+        <activity
+            android:name=".EditorActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+            android:screenOrientation="sensorLandscape"
+            android:windowSoftInputMode="adjustNothing"
+            android:configChanges="orientation|keyboard|keyboardHidden|navigation|screenSize|screenLayout|smallestScreenSize|uiMode|fontScale|locale">
+
+            <meta-data
+                android:name="android.app.lib_name"
+                android:value="imgui_editor" />
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

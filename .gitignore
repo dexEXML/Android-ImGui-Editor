@@ -1,0 +1,32 @@
+# build.sh / termux 脚本的中间产物与出包
+/build/
+/build-gradle/
+/dist/
+/obj/
+/libs/
+*.so
+*.apk
+*.dex
+*.o
+*.a
+*.log
+
+# 签名密钥
+*.keystore
+*.jks
+*.p12
+
+# gradle
+.gradle/
+local.properties
+
+# IDE / 系统
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# 本地临时
+*.tmp
+*.bak

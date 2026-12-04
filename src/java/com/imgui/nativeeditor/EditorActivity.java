@@ -1,0 +1,364 @@
+// EditorActivity.java —— NativeActivity 的 Java 壳，只干一件事：
+// 提供一个真实存在的 EditText 当“输入代理”，把系统输入法（含中文）接到 native。
+//
+// 关键点：
+//  1. 普通文本（标签 / 下拉选项）用 TYPE_CLASS_TEXT + AUTO_CORRECT —— 联想词、纠错、粘贴全开；
+//     变量名用 NO_SUGGESTIONS —— 防止输入法把标识符“纠正”成别的词。
+//  2. 横屏必须禁全屏编辑（IME_FLAG_NO_EXTRACT_UI + IME_FLAG_NO_FULLSCREEN），否则键盘一弹
+//     整个界面会被输入法的全屏编辑框顶掉。
+//  3. 输入代理放在右上角：输入法的候选词条会贴着它显示，不会跟左上角那排按钮打架。
+
+package com.imgui.nativeeditor;
+
+import android.app.NativeActivity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Color;
+import android.os.Build;
+import android.net.Uri;
+import android.os.Bundle;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+
+public class EditorActivity extends NativeActivity {
+
+    private EditText proxy;
+    private InputMethodManager imm;
+    private ClipboardManager clip;
+
+    // UI 线程写、native 渲染线程读 —— 只传不可变值，volatile 足够
+    private volatile String live = "";
+    private volatile boolean wantCommit = false;
+    private volatile boolean ready = false;
+
+    // 自选字体：文件选择器是异步的，native 每 15 帧来问一次
+    private static final int REQ_FONT = 7001;
+    private volatile String fontPickedPath = "";
+    private volatile boolean fontPickDone = false;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        clip = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+
+        proxy = new EditText(this);
+        proxy.setSingleLine(true);
+        proxy.setBackgroundColor(Color.TRANSPARENT);
+        proxy.setTextColor(Color.TRANSPARENT);
+        proxy.setCursorVisible(false);
+        proxy.setTextSize(1.0f);
+        // 「完成」键 = 提交；两个 NO_ 开头的 flag 用来压住横屏的全屏编辑模式
+        proxy.setImeOptions(EditorInfo.IME_ACTION_DONE
+                | EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                | EditorInfo.IME_FLAG_NO_FULLSCREEN);
+        proxy.setInputType(InputType.TYPE_CLASS_TEXT);
+        proxy.setFocusable(true);
+        proxy.setFocusableInTouchMode(true);
+
+        proxy.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                live = s == null ? "" : s.toString();
+            }
+            public void afterTextChanged(Editable s) { }
+        });
+
+        // 输入法键盘上的「完成/回车」也算提交
+        proxy.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
+                if (event == null || event.getAction() == KeyEvent.ACTION_DOWN) {
+                    wantCommit = true;
+                }
+                return true;
+            }
+        });
+
+        // 右上角：候选词条贴着这里出现，左侧给 ImGui 的操作条让位
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(2, 2);
+        lp.gravity = Gravity.TOP | Gravity.END;
+        lp.topMargin = 4;
+        lp.rightMargin = 4;
+        try {
+            ((ViewGroup) getWindow().getDecorView()).addView(proxy, lp);
+            ready = true;
+        } catch (Throwable t) {
+            // 挂不上就当没有输入代理，native 侧自动回落内置键盘，绝不因为输入崩掉 App
+            ready = false;
+            android.util.Log.e("ImGuiEditor", "输入代理挂载失败：" + t);
+        }
+
+        goImmersive();
+    }
+
+    // ================= 沉浸模式（隐藏状态栏 + 导航栏，像游戏那样）=================
+    // 这里故意用数字常量而不是 View.SYSTEM_UI_FLAG_*：
+    // 工程用的 android.jar 是 API 16，IMMERSIVE_STICKY 这些常量在里面还没有，
+    // 而它们都是编译期内联的 int，写字面量照样能用。
+    private void goImmersive() {
+        try {
+            Window w = getWindow();
+            w.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN
+                     | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+            // API 30+ 的新接口：旧 flag 还能用，但先在新的上关一遍更保险。
+            // 全部走反射 —— 编译期不认识 WindowInsetsController 这个类。
+            if (Build.VERSION.SDK_INT >= 30) {
+                try {
+                    w.getClass().getMethod("setDecorFitsSystemWindows", boolean.class).invoke(w, false);
+                } catch (Throwable ignored) { }
+                try {
+                    Object c = w.getClass().getMethod("getInsetsController").invoke(w);
+                    if (c != null) {
+                        Class<?> cls = c.getClass();
+                        cls.getMethod("hide", int.class).invoke(c, 0x00000007);   // statusBars|navigationBars|captionBar
+                        cls.getMethod("setSystemBarsBehavior", int.class).invoke(c, 2);  // 上滑临时唤出
+                    }
+                } catch (Throwable ignored) { }
+            }
+
+            View decor = w.getDecorView();
+            decor.setSystemUiVisibility(
+                      0x00001000   // IMMERSIVE_STICKY：滑动边缘只会临时显示，自动缩回去
+                    | 0x00000004   // FULLSCREEN
+                    | 0x00000002   // HIDE_NAVIGATION
+                    | 0x00000100   // LAYOUT_STABLE
+                    | 0x00000400   // LAYOUT_FULLSCREEN
+                    | 0x00000200); // LAYOUT_HIDE_NAVIGATION
+        } catch (Throwable ignored) { }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        goImmersive();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) goImmersive();   // 从后台回来 / 键盘收起后系统栏会冒出来，这里再按回去
+    }
+
+    @Override
+    protected void onDestroy() {
+        ready = false;
+        super.onDestroy();
+    }
+
+    // ================= 供 native 调用（native 线程，方法内自己转 UI 线程） =================
+
+    public boolean bridgeReady() {
+        return ready;
+    }
+
+    /**
+     * @param initial      初始文本
+     * @param isIdentifier true = 变量名（关联想关纠错）；false = 普通文本（联想 + 纠错全开）
+     */
+    public void bridgeOpen(final String initial, final boolean isIdentifier) {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                if (!ready) return;
+                wantCommit = false;
+
+                // 先定类型再灌文本：setInputType 会让输入法重建一次，
+                // 顺序反了偶尔会出现候选词不刷新
+                if (isIdentifier) {
+                    proxy.setInputType(InputType.TYPE_CLASS_TEXT
+                            | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                            | InputType.TYPE_TEXT_VARIATION_NORMAL);
+                } else {
+                    proxy.setInputType(InputType.TYPE_CLASS_TEXT
+                            | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+                            | InputType.TYPE_TEXT_VARIATION_NORMAL);
+                }
+
+                live = initial == null ? "" : initial;
+                proxy.setText(live);
+                try {
+                    proxy.setSelection(proxy.getText().length());
+                } catch (Throwable ignored) { }
+                proxy.requestFocus();
+                showKeyboard(0);
+            }
+        });
+    }
+
+    public void bridgeClose(final boolean commit) {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                if (commit) wantCommit = true;
+                if (imm != null) {
+                    imm.hideSoftInputFromWindow(proxy.getWindowToken(), 0);
+                }
+                proxy.clearFocus();
+            }
+        });
+    }
+
+    // 由 ImGui 的「粘贴」按钮调用：读系统剪贴板，返回文本
+    public String bridgePaste() {
+        if (clip == null) return "";
+        try {
+            if (!clip.hasPrimaryClip()) return "";
+            ClipData d = clip.getPrimaryClip();
+            if (d == null || d.getItemCount() == 0) return "";
+            CharSequence t = d.getItemAt(0).coerceToText(this);
+            return t == null ? "" : t.toString();
+        } catch (Throwable e) {
+            // Android 10+ 没有输入焦点时会抛 SecurityException，当空处理
+            return "";
+        }
+    }
+
+    // 由 ImGui 的「复制」按钮调用
+    public void bridgeCopy(final String s) {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                try {
+                    if (clip != null) {
+                        clip.setPrimaryClip(ClipData.newPlainText("ImGuiEditor", s == null ? "" : s));
+                    }
+                } catch (Throwable ignored) { }
+            }
+        });
+    }
+
+    // 粘贴后把合并好的文本写回输入框，避免光标位置和 live 不一致
+    public void bridgeSetText(final String s) {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                if (!ready) return;
+                proxy.setText(s == null ? "" : s);
+                try {
+                    proxy.setSelection(proxy.getText().length());
+                } catch (Throwable ignored) { }
+            }
+        });
+    }
+
+    public String bridgeGetLive() {
+        return live;
+    }
+
+    public boolean bridgeTakeCommit() {
+        boolean v = wantCommit;
+        wantCommit = false;
+        return v;
+    }
+
+    // ================= 自选字体（系统文件选择器）=================
+
+    public void bridgePickFont() {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                fontPickDone = false;
+                fontPickedPath = "";
+                try {
+                    Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("*/*");
+                    startActivityForResult(i, REQ_FONT);
+                } catch (Throwable t) {
+                    android.util.Log.e("ImGuiEditor", "打开文件选择器失败：" + t);
+                    fontPickedPath = "";
+                    fontPickDone = true;
+                }
+            }
+        });
+    }
+
+    // native 每 15 帧问一次；返回非空路径表示选好了，空表示取消
+    public String bridgeTakeFontPath() {
+        if (!fontPickDone) return "";
+        String s = fontPickedPath;
+        fontPickedPath = "";
+        fontPickDone = false;
+        return s == null ? "" : s;
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_FONT) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                copyFontFromUri(data.getData());
+            } else {
+                fontPickedPath = "";
+                fontPickDone = true;
+            }
+            return;   // 不往 native 转发，我们自己处理
+        }
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    // 系统返回的是 content:// URI，native 读不了，先拷进私有目录再给路径
+    private void copyFontFromUri(final Uri uri) {
+        new Thread(new Runnable() {
+            public void run() {
+                String dst = "";
+                InputStream in = null;
+                FileOutputStream out = null;
+                try {
+                    in = getContentResolver().openInputStream(uri);
+                    File dir = getExternalFilesDir(null);
+                    if (dir == null) dir = getFilesDir();
+                    if (in != null && dir != null) {
+                        File f = new File(dir, "custom_font.ttf");
+                        out = new FileOutputStream(f, false);
+                        byte[] buf = new byte[8192];
+                        int n;
+                        long total = 0;
+                        while ((n = in.read(buf)) > 0) {
+                            out.write(buf, 0, n);
+                            total += n;
+                            if (total > 96L * 1024 * 1024) break;   // 再大也不像字体文件
+                        }
+                        out.flush();
+                        dst = f.getAbsolutePath();
+                    }
+                } catch (Throwable t) {
+                    android.util.Log.e("ImGuiEditor", "拷贝字体失败：" + t);
+                    dst = "";
+                } finally {
+                    try { if (out != null) out.close(); } catch (Throwable ignored) { }
+                    try { if (in != null) in.close(); } catch (Throwable ignored) { }
+                }
+                fontPickedPath = dst;
+                fontPickDone = true;
+                if (dst.length() > 0) android.util.Log.i("ImGuiEditor", "字体已拷贝：" + dst);
+            }
+        }).start();
+    }
+
+    // 有些 ROM 第一次 showSoftInput 返回 false（要等窗口 attach 完），重试几次
+    private void showKeyboard(final int attempt) {
+        if (imm == null || proxy == null) return;
+        boolean ok = imm.showSoftInput(proxy, InputMethodManager.SHOW_IMPLICIT);
+        if (ok || attempt >= 6) return;
+        proxy.postDelayed(new Runnable() {
+            public void run() {
+                showKeyboard(attempt + 1);
+            }
+        }, 220);
+    }
+}

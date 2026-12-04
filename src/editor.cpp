@@ -1,0 +1,1286 @@
+// editor.cpp —— 数据模型、项目读写、真实 ImGui 预览（独立上下文 + FBO）
+#include "editor.h"
+
+#include "imgui_impl_opengl3.h"
+
+#include <GLES3/gl3.h>
+
+#include <android/log.h>
+#define PLOG(...) __android_log_print(ANDROID_LOG_INFO, "ImGuiEditor", __VA_ARGS__)
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+// ============================ 节点类型表 ============================
+const NodeTypeInfo kNodeTypes[NODE_TYPE_COUNT] = {
+    /* WINDOW        */ {"窗口",     "Begin / End",            true,  false},
+    /* TEXT          */ {"文本",     "TextUnformatted",         false, false},
+    /* TEXT_COLORED  */ {"彩色文本", "TextColored",             false, false},
+    /* BULLET        */ {"列表项",   "BulletText",              false, false},
+    /* BUTTON        */ {"按钮",     "Button",                  false, false},
+    /* CHECKBOX      */ {"复选框",   "Checkbox",                false, true },
+    /* SLIDER        */ {"滑动条",   "SliderFloat",             false, true },
+    /* INPUTTEXT     */ {"文本输入", "InputText",               false, true },
+    /* COMBO         */ {"下拉框",   "Combo",                   false, true },
+    /* COLOREDIT3    */ {"颜色选择", "ColorEdit3",              false, true },
+    /* SEPARATOR     */ {"分隔线",   "Separator",               false, false},
+    /* SPACING       */ {"间距",     "Spacing",                 false, false},
+    /* SAME_LINE     */ {"同行",     "SameLine",                false, false},
+    /* HEADER        */ {"折叠头",   "CollapsingHeader",        true,  false},
+    /* INDENT        */ {"缩进块",   "Indent / Unindent",       true,  false},
+    /* DRAGFLOAT     */ {"拖拽数值", "DragFloat",               false, true },
+    /* INPUTINT      */ {"整数输入", "InputInt",                false, true },
+    /* RADIO         */ {"单选组",   "RadioButton",             false, true },
+    /* TABLE         */ {"表格",     "BeginTable / EndTable",   true,  false},
+    /* TREE          */ {"树节点",   "TreeNode / TreePop",      true,  false},
+    /* TABBAR        */ {"标签页",   "BeginTabBar / TabItem",   true,  false},
+    /* PROGRESSBAR   */ {"进度条",   "ProgressBar",             false, true },
+    /* TEXTWRAP      */ {"段落文本", "TextWrapped",             false, false},
+    /* INPUTFLOAT    */ {"浮点输入", "InputFloat",              false, true },
+    /* SLIDERINT     */ {"整数滑块", "SliderInt",               false, true },
+    /* DRAGINT       */ {"整数拖拽", "DragInt",                 false, true },
+    /* SELECTABLE    */ {"可选行",   "Selectable",              false, true },
+    /* LISTBOX       */ {"列表框",   "BeginListBox",            false, true },
+    /* PLOTLINES     */ {"折线图",   "PlotLines",               false, false},
+    /* CHILD         */ {"子区域",   "BeginChild / EndChild",   true,  false},
+    /* GROUP         */ {"分组",     "BeginGroup / EndGroup",   true,  false},
+    /* TEXT_DISABLED */ {"灰字说明", "TextDisabled",            false, false},
+    /* LABEL_TEXT    */ {"标签文本", "LabelText",               false, false},
+    /* IMAGE         */ {"图片",     "Image",                   false, false},
+    /* IMAGE_BUTTON  */ {"图片按钮", "ImageButton",             false, false},
+    /* ARROW_BUTTON  */ {"箭头按钮", "ArrowButton",             false, false},
+    /* INVISIBLE_BTN */ {"隐形按钮", "InvisibleButton",         false, false},
+    /* COLOR_BUTTON  */ {"颜色块",   "ColorButton",             false, false},
+    /* CHECKBOX_FLAGS*/ {"标志复选", "CheckboxFlags",           false, true },
+    /* MENU_BAR      */ {"菜单栏",   "BeginMenuBar / EndMenuBar", true, false},
+    /* MENU          */ {"菜单",     "BeginMenu / EndMenu",     true,  false},
+    /* MENU_ITEM     */ {"菜单项",   "MenuItem",                false, true },
+    /* INPUTTEXT_ML  */ {"多行输入", "InputTextMultiline",      false, true },
+    /* INPUTTEXT_HINT*/ {"提示输入", "InputTextWithHint",       false, true },
+    /* NUM2          */ {"二维数值", "Drag/Slider/InputFloat2", false, true },
+    /* NUM3          */ {"三维数值", "Drag/Slider/InputFloat3", false, true },
+    /* NUM4          */ {"四维数值", "Drag/Slider/InputFloat4", false, true },
+    /* SLIDER_ANGLE  */ {"角度滑块", "SliderAngle",             false, true },
+    /* CODE          */ {"代码行",   "任意 ImGui 调用",         false, false},
+    /* DUMMY         */ {"占位块",   "Dummy",                   false, false},
+    /* NEWLINE       */ {"换行",     "NewLine",                 false, false},
+    /* ALIGN_TEXT    */ {"对齐文本", "AlignTextToFramePadding", false, false},
+};
+
+// ============================ 树操作 ============================
+Node* FindNode(std::vector<Node>& list, int id) {
+    for (size_t i = 0; i < list.size(); ++i) {
+        if (list[i].id == id) return &list[i];
+        Node* hit = FindNode(list[i].children, id);
+        if (hit) return hit;
+    }
+    return nullptr;
+}
+
+const Node* FindNode(const std::vector<Node>& list, int id) {
+    for (size_t i = 0; i < list.size(); ++i) {
+        if (list[i].id == id) return &list[i];
+        const Node* hit = FindNode(list[i].children, id);
+        if (hit) return hit;
+    }
+    return nullptr;
+}
+
+std::vector<Node>* FindSiblings(std::vector<Node>& roots, int id) {
+    for (size_t i = 0; i < roots.size(); ++i) {
+        if (roots[i].id == id) return &roots;
+        std::vector<Node>* hit = FindSiblings(roots[i].children, id);
+        if (hit) return hit;
+    }
+    return nullptr;
+}
+
+bool BuildPath(const std::vector<Node>& roots, int id, std::vector<const Node*>* out) {
+    for (size_t i = 0; i < roots.size(); ++i) {
+        out->push_back(&roots[i]);
+        if (roots[i].id == id) return true;
+        if (BuildPath(roots[i].children, id, out)) return true;
+        out->pop_back();
+    }
+    return false;
+}
+
+void RemoveNode(std::vector<Node>& roots, int id) {
+    for (size_t i = 0; i < roots.size(); ++i) {
+        if (roots[i].id == id) {
+            roots.erase(roots.begin() + i);
+            return;
+        }
+    }
+    for (size_t i = 0; i < roots.size(); ++i) {
+        RemoveNode(roots[i].children, id);
+    }
+}
+
+Node CloneNodeWithNewIds(const Node& src, int* nextId) {
+    Node copy = src;
+    copy.id = (*nextId)++;
+    for (size_t i = 0; i < copy.children.size(); ++i) {
+        copy.children[i] = CloneNodeWithNewIds(src.children[i], nextId);
+    }
+    return copy;
+}
+
+void CollectStatefulNodes(std::vector<Node*>& out, std::vector<Node>& roots) {
+    for (size_t i = 0; i < roots.size(); ++i) {
+        if (kNodeTypes[roots[i].type].stateful) out.push_back(&roots[i]);
+        CollectStatefulNodes(out, roots[i].children);
+    }
+}
+
+// ============================ 文本转义 ============================
+static std::string EscapeField(const std::string& s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); ++i) {
+        char c = s[i];
+        if (c == '\\') out += "\\\\";
+        else if (c == '\n') out += "\\n";
+        else if (c == '\t') out += "\\t";
+        else out += c;
+    }
+    return out;
+}
+
+static std::string UnescapeField(const std::string& s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '\\' && i + 1 < s.size()) {
+            char c = s[++i];
+            if (c == 'n') out += '\n';
+            else if (c == 't') out += '\t';
+            else out += c;
+        } else {
+            out += s[i];
+        }
+    }
+    return out;
+}
+
+static void EnsureDir(const std::string& path) {
+    std::string cur;
+    for (size_t i = 0; i < path.size(); ++i) {
+        cur += path[i];
+        if (path[i] == '/' && cur.size() > 1) {
+            mkdir(cur.c_str(), 0770);
+        }
+    }
+    mkdir(path.c_str(), 0770);
+}
+
+// ============================ 项目读写 ============================
+static void WriteNode(std::ofstream& f, const Node& n) {
+    f << "n " << n.id << " " << n.type << "\n";
+    f << "l " << EscapeField(n.label) << "\n";
+    f << "v " << EscapeField(n.varName) << "\n";
+    f << "b " << (n.boolValue ? 1 : 0) << "\n";
+    f << "f " << n.sliderMin << " " << n.sliderMax << " " << n.sliderValue << "\n";
+    f << "c " << n.comboIndex << "\n";
+    f << "m " << EscapeField(n.comboItems) << "\n";
+    f << "t " << EscapeField(std::string(n.textBuf)) << "\n";
+    f << "s " << n.width << " " << n.height << "\n";
+    f << "p " << n.posX << " " << n.posY << "\n";
+    f << "g " << (unsigned int)n.color << "\n";
+    f << "w " << (n.noTitleBar ? 1 : 0) << " " << (n.noResize ? 1 : 0) << " "
+      << (n.noCollapse ? 1 : 0) << "\n";
+    f << "x " << n.step << " " << n.intValue << " " << n.cols << "\n";
+    f << "h " << (n.closable ? 1 : 0) << " " << (n.noMove ? 1 : 0) << " "
+      << (n.noScrollbar ? 1 : 0) << " " << (n.autoResize ? 1 : 0) << " "
+      << (n.disabled ? 1 : 0) << "\n";
+    f << "a " << n.alpha << " " << n.aux << "\n";
+    f << "V " << n.vec[0] << " " << n.vec[1] << " " << n.vec[2] << " " << n.vec[3] << "\n";
+    f << "u " << EscapeField(n.tip) << "\n";
+    f << "e " << EscapeField(n.extra) << "\n";
+    f << "k " << n.children.size() << "\n";
+    for (size_t i = 0; i < n.children.size(); ++i) {
+        WriteNode(f, n.children[i]);
+    }
+}
+
+static Node ReadNode(std::istream& in) {
+    Node n;
+    std::string tag;
+    in >> tag;  // "n"
+    in >> n.id >> n.type;
+    if (n.type < 0 || n.type >= NODE_TYPE_COUNT) n.type = NODE_TEXT;   // 文件被改坏也不越界
+    std::string line;
+    std::getline(in, line);  // 吃掉行尾
+
+    while (std::getline(in, line)) {
+        if (line.empty()) continue;
+        std::istringstream ls(line);
+        std::string key;
+        ls >> key;
+
+        if (key == "l") {
+            std::string v;
+            std::getline(ls, v);
+            if (!v.empty() && v[0] == ' ') v = v.substr(1);
+            n.label = UnescapeField(v);
+        } else if (key == "v") {
+            std::string v;
+            std::getline(ls, v);
+            if (!v.empty() && v[0] == ' ') v = v.substr(1);
+            n.varName = UnescapeField(v);
+        } else if (key == "b") {
+            int v = 0;
+            ls >> v;
+            n.boolValue = (v != 0);
+        } else if (key == "f") {
+            ls >> n.sliderMin >> n.sliderMax >> n.sliderValue;
+        } else if (key == "c") {
+            ls >> n.comboIndex;
+        } else if (key == "m") {
+            std::string v;
+            std::getline(ls, v);
+            if (!v.empty() && v[0] == ' ') v = v.substr(1);
+            n.comboItems = UnescapeField(v);
+        } else if (key == "t") {
+            std::string v;
+            std::getline(ls, v);
+            if (!v.empty() && v[0] == ' ') v = v.substr(1);
+            std::string t = UnescapeField(v);
+            strncpy(n.textBuf, t.c_str(), sizeof(n.textBuf) - 1);
+            n.textBuf[sizeof(n.textBuf) - 1] = '\0';
+        } else if (key == "s") {
+            ls >> n.width >> n.height;
+        } else if (key == "p") {
+            ls >> n.posX >> n.posY;
+        } else if (key == "g") {
+            unsigned int v = 0;
+            ls >> v;
+            n.color = (ImU32)v;
+        } else if (key == "w") {
+            int a = 0, b = 0, c = 0;
+            ls >> a >> b >> c;
+            n.noTitleBar = (a != 0);
+            n.noResize = (b != 0);
+            n.noCollapse = (c != 0);
+        } else if (key == "x") {
+            ls >> n.step >> n.intValue >> n.cols;
+        } else if (key == "h") {
+            int a = 0, b = 0, c = 0, d = 0, e = 0;
+            ls >> a >> b >> c >> d >> e;
+            n.closable = (a != 0);
+            n.noMove = (b != 0);
+            n.noScrollbar = (c != 0);
+            n.autoResize = (d != 0);
+            n.disabled = (e != 0);
+        } else if (key == "a") {
+            ls >> n.alpha >> n.aux;
+            if (n.alpha < 0.0f) n.alpha = 0.0f;
+            if (n.alpha > 1.0f) n.alpha = 1.0f;
+        } else if (key == "V") {
+            ls >> n.vec[0] >> n.vec[1] >> n.vec[2] >> n.vec[3];
+        } else if (key == "u") {
+            std::string v;
+            std::getline(ls, v);
+            if (!v.empty() && v[0] == ' ') v = v.substr(1);
+            n.tip = UnescapeField(v);
+        } else if (key == "e") {
+            std::string v;
+            std::getline(ls, v);
+            if (!v.empty() && v[0] == ' ') v = v.substr(1);
+            n.extra = UnescapeField(v);
+        } else if (key == "k") {
+            int count = 0;
+            ls >> count;
+            for (int i = 0; i < count; ++i) {
+                n.children.push_back(ReadNode(in));
+            }
+            break;  // 子节点读完即本节点结束
+        }
+    }
+    return n;
+}
+
+// ============================ 生命周期 ============================
+Editor::Editor() {}
+
+Editor::~Editor() {}
+
+void Editor::InitGL(int fontPx, float uiScale) {
+    fontPx_ = (float)fontPx;
+    uiScale_ = uiScale;
+
+    ImGuiContext* mainCtx = ImGui::GetCurrentContext();
+
+    previewCtx_ = ImGui::CreateContext();
+    ImGui::SetCurrentContext(previewCtx_);
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.LogFilename = nullptr;
+        ImGui::StyleColorsDark();          // 先铺一层默认，再套样式编辑器里的值
+        ImGui::GetStyle().ScaleAllSizes(uiScale_);
+        ApplyPreviewStyle();
+        LoadEditorFont(io, (int)(13.0f * uiScale_));
+        ImGui_ImplOpenGL3_Init("#version 300 es");
+    }
+    ImGui::SetCurrentContext(mainCtx);
+}
+
+void Editor::ShutdownGL() {
+    if (previewCtx_) {
+        ImGuiContext* mainCtx = ImGui::GetCurrentContext();
+        ImGui::SetCurrentContext(previewCtx_);
+        ImGui_ImplOpenGL3_Shutdown();
+        ImGui::DestroyContext(previewCtx_);
+        previewCtx_ = nullptr;
+        ImGui::SetCurrentContext(mainCtx);
+    }
+    if (previewTex_) {
+        glDeleteTextures(1, &previewTex_);
+        previewTex_ = 0;
+    }
+    if (previewFbo_) {
+        glDeleteFramebuffers(1, &previewFbo_);
+        previewFbo_ = 0;
+    }
+    previewW_ = previewH_ = 0;
+}
+
+void Editor::SetPreviewSize(int w, int h) {
+    wantPreviewW_ = w;
+    wantPreviewH_ = h;
+}
+
+void Editor::EnsurePreviewTarget(int w, int h) {
+    if (w <= 0 || h <= 0) return;
+    if (previewFbo_ && previewW_ == w && previewH_ == h) return;
+
+    if (previewTex_) {
+        glDeleteTextures(1, &previewTex_);
+        previewTex_ = 0;
+    }
+    if (previewFbo_) {
+        glDeleteFramebuffers(1, &previewFbo_);
+        previewFbo_ = 0;
+    }
+
+    glGenTextures(1, &previewTex_);
+    glBindTexture(GL_TEXTURE_2D, previewTex_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    glGenFramebuffers(1, &previewFbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, previewFbo_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, previewTex_, 0);
+
+    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+        PLOG("预览 FBO 不完整：0x%04x（%dx%d）", status, w, h);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDeleteFramebuffers(1, &previewFbo_);
+        previewFbo_ = 0;
+        return;
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    previewW_ = w;
+    previewH_ = h;
+}
+
+// ============================ 预览渲染（真实 ImGui）============================
+void Editor::RenderPreviewPass(float dt) {
+    EnsurePreviewTarget(wantPreviewW_ > 0 ? wantPreviewW_ : 640,
+                        wantPreviewH_ > 0 ? wantPreviewH_ : 400);
+    if (!previewCtx_ || !previewFbo_) return;
+
+    ImGuiContext* mainCtx = ImGui::GetCurrentContext();
+
+    ImGui::SetCurrentContext(previewCtx_);
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2((float)previewW_, (float)previewH_);
+        io.DeltaTime = (dt > 0.0f && dt < 0.5f) ? dt : (1.0f / 60.0f);
+
+        io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
+        io.AddMousePosEvent(previewMouse_.x, previewMouse_.y);
+        io.AddMouseButtonEvent(0, playMode_ && previewMouseDown_);
+
+        pickRects_.clear();
+
+        ImGui_ImplOpenGL3_NewFrame();
+        ImGui::NewFrame();
+
+        ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize,
+                                                     IM_COL32(18, 19, 22, 255));
+
+        // 顶层没有窗口时先包一层：ImGui 的控件必须画在窗口里，否则会踩空
+        bool anyWindow = false;
+        for (size_t i = 0; i < roots_.size(); ++i)
+            if (roots_[i].type == NODE_WINDOW) anyWindow = true;
+        if (!anyWindow) {
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(io.DisplaySize);
+            ImGui::Begin("##previewpad", nullptr,
+                         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+                         ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings |
+                         ImGuiWindowFlags_NoBringToFrontOnFocus);
+            RenderNodesIntoPreview(roots_);
+            ImGui::End();
+        } else {
+            RenderNodesIntoPreview(roots_);
+        }
+
+        // 选中框
+        if (selectedId_ >= 0) {
+            for (size_t i = 0; i < pickRects_.size(); ++i) {
+                if (pickRects_[i].id != selectedId_) continue;
+                ImGui::GetForegroundDrawList()->AddRect(
+                    ImVec2(pickRects_[i].min.x - 2, pickRects_[i].min.y - 2),
+                    ImVec2(pickRects_[i].max.x + 2, pickRects_[i].max.y + 2),
+                    IM_COL32(255, 197, 61, 255), 3.0f, 0, 1.8f);
+                break;
+            }
+        }
+
+        ImGui::Render();
+
+        static bool s_prevLogged = false;
+        if (!s_prevLogged) {
+            s_prevLogged = true;
+            ImDrawData* pd = ImGui::GetDrawData();
+            PLOG("预览首帧: %dx%d CmdLists=%d Vtx=%d TexID=%llu",
+                 previewW_, previewH_, pd ? pd->CmdListsCount : -1, pd ? pd->TotalVtxCount : -1,
+                 (unsigned long long)(intptr_t)io.Fonts->TexID);
+        }
+
+        glBindFramebuffer(GL_FRAMEBUFFER, previewFbo_);
+        glViewport(0, 0, previewW_, previewH_);
+        glClearColor(0.07f, 0.07f, 0.08f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
+    ImGui::SetCurrentContext(mainCtx);
+
+    // 兜底恢复：预览 pass 用的是同一套 GL 状态机，显式复位一遍，
+    // 免得后面主界面渲染踩到 FBO 的 viewport / 绑定纹理
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+void Editor::RenderNodesIntoPreview(std::vector<Node>& list) {
+    for (size_t i = 0; i < list.size(); ++i) {
+        RenderOneNode(list[i]);
+    }
+}
+
+// 下拉/单选共用的逗号拆分
+static std::vector<std::string> SplitComboLocal(const std::string& items) {
+    std::vector<std::string> parsed;
+    std::string cur;
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (items[i] == ',') {
+            if (!cur.empty()) parsed.push_back(cur);
+            cur.clear();
+        } else {
+            cur += items[i];
+        }
+    }
+    if (!cur.empty()) parsed.push_back(cur);
+    if (parsed.empty()) {
+        parsed.push_back("选项1");
+        parsed.push_back("选项2");
+    }
+    return parsed;
+}
+
+// 编辑模式下给「看不见的控件」画一个淡框，不然完全没法点选
+static void EditHintBox(ImVec2 a, ImVec2 b, const char* caption) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRect(a, b, IM_COL32(120, 140, 170, 160));
+    if (caption && caption[0])
+        dl->AddText(ImVec2(a.x + 4.0f, a.y + 2.0f), IM_COL32(140, 162, 196, 220), caption);
+}
+
+void Editor::RenderOneNode(Node& n) {
+    ImGui::PushID(n.id);
+    if (n.disabled) ImGui::BeginDisabled();
+
+    std::string labelId = n.label + "###" + std::to_string(n.id);
+    std::string lbl = n.label;
+
+    switch (n.type) {
+        case NODE_WINDOW: {
+            ImGuiWindowFlags flags = 0;
+            if (n.noTitleBar) flags |= ImGuiWindowFlags_NoTitleBar;
+            if (n.noResize) flags |= ImGuiWindowFlags_NoResize;
+            if (n.noCollapse) flags |= ImGuiWindowFlags_NoCollapse;
+            if (n.noMove) flags |= ImGuiWindowFlags_NoMove;
+            if (n.noScrollbar) flags |= ImGuiWindowFlags_NoScrollbar;
+            if (n.autoResize) flags |= ImGuiWindowFlags_AlwaysAutoResize;
+            // 第一个子控件是菜单栏 → 窗口得开 MenuBar，否则菜单栏画不出来
+            if (!n.children.empty() && n.children[0].type == NODE_MENU_BAR)
+                flags |= ImGuiWindowFlags_MenuBar;
+
+            if (!n.autoResize) {
+                if (n.applySizeOnce) {
+                    ImGui::SetNextWindowSize(ImVec2(n.width, n.height), ImGuiCond_Always);
+                    n.applySizeOnce = false;
+                } else {
+                    ImGui::SetNextWindowSize(ImVec2(n.width, n.height), ImGuiCond_FirstUseEver);
+                }
+            }
+            ImGui::SetNextWindowPos(ImVec2(n.posX, n.posY), ImGuiCond_FirstUseEver);
+            if (n.alpha < 1.0f) ImGui::SetNextWindowBgAlpha(n.alpha);
+
+            bool openState = n.boolValue;
+            if (n.closable) ImGui::Begin(labelId.c_str(), &openState, flags);
+            else            ImGui::Begin(labelId.c_str(), nullptr, flags);
+
+            // 预览里点了关闭：先提示一下，然后把窗口恢复出来（否则节点就选不中了）
+            if (n.closable && !openState) {
+                n.boolValue = true;
+                status_ = "窗口被点了关闭 · 预览里已自动恢复";
+                statusTime_ = 2.0f;
+            }
+
+            // 双向同步：真实拖动/缩放后的尺寸与位置回写到节点
+            ImVec2 wpos = ImGui::GetWindowPos();
+            ImVec2 wsz = ImGui::GetWindowSize();
+            n.posX = wpos.x;
+            n.posY = wpos.y;
+            n.width = wsz.x;
+            n.height = wsz.y;
+
+            pickRects_.push_back(PickRect{n.id, wpos, ImVec2(wpos.x + wsz.x, wpos.y + wsz.y)});
+
+            for (size_t i = 0; i < n.children.size(); ++i) {
+                RenderOneNode(n.children[i]);
+            }
+            ImGui::End();
+            break;
+        }
+
+        case NODE_TEXT:
+            ImGui::TextUnformatted(lbl.c_str());
+            break;
+
+        case NODE_TEXT_COLORED: {
+            ImVec4 col = ImGui::ColorConvertU32ToFloat4(n.color);
+            ImGui::TextColored(col, "%s", lbl.c_str());
+            break;
+        }
+
+        case NODE_BULLET:
+            ImGui::BulletText("%s", lbl.c_str());
+            break;
+
+        case NODE_BUTTON: {
+            if (ImGui::Button(labelId.c_str(), ImVec2(n.width, n.height))) {
+                status_ = "按钮被点击：" + lbl;
+                statusTime_ = 2.0f;
+            }
+            break;
+        }
+
+        case NODE_CHECKBOX:
+            ImGui::Checkbox(labelId.c_str(), &n.boolValue);
+            break;
+
+        case NODE_SLIDER:
+            ImGui::SliderFloat(labelId.c_str(), &n.sliderValue, n.sliderMin, n.sliderMax);
+            break;
+
+        case NODE_INPUTTEXT:
+            ImGui::InputText(labelId.c_str(), n.textBuf, sizeof(n.textBuf));
+            break;
+
+        case NODE_COMBO: {
+            // 与导出代码里的 ImGui::Combo + kItems 数组等价
+            std::string items = n.comboItems;
+            std::vector<std::string> parsed;
+            {
+                std::string cur;
+                for (size_t i = 0; i < items.size(); ++i) {
+                    if (items[i] == ',') {
+                        if (!cur.empty()) parsed.push_back(cur);
+                        cur.clear();
+                    } else {
+                        cur += items[i];
+                    }
+                }
+                if (!cur.empty()) parsed.push_back(cur);
+            }
+            if (parsed.empty()) {
+                parsed.push_back("选项1");
+                parsed.push_back("选项2");
+            }
+            int idx = n.comboIndex;
+            if (idx < 0) idx = 0;
+            if (idx >= (int)parsed.size()) idx = (int)parsed.size() - 1;
+            if (ImGui::BeginCombo(labelId.c_str(), parsed[idx].c_str())) {
+                for (size_t i = 0; i < parsed.size(); ++i) {
+                    bool sel = ((int)i == idx);
+                    if (ImGui::Selectable(parsed[i].c_str(), sel)) {
+                        n.comboIndex = (int)i;
+                        TouchProject();
+                    }
+                    if (sel) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+            break;
+        }
+
+        case NODE_COLOREDIT3: {
+            // aux: 0=ColorEdit3 1=ColorEdit4 2=ColorPicker3 3=ColorPicker4
+            ImVec4 c4 = ImGui::ColorConvertU32ToFloat4(n.color);
+            float rgba[4] = {c4.x, c4.y, c4.z, c4.w};
+            bool changed = false;
+            int mode = n.aux;
+            if (mode == 1)      changed = ImGui::ColorEdit4(labelId.c_str(), rgba);
+            else if (mode == 2) changed = ImGui::ColorPicker3(labelId.c_str(), rgba);
+            else if (mode == 3) changed = ImGui::ColorPicker4(labelId.c_str(), rgba);
+            else                changed = ImGui::ColorEdit3(labelId.c_str(), rgba);
+            if (changed) {
+                n.color = IM_COL32((int)(rgba[0] * 255.0f + 0.5f),
+                                   (int)(rgba[1] * 255.0f + 0.5f),
+                                   (int)(rgba[2] * 255.0f + 0.5f),
+                                   (int)(rgba[3] * 255.0f + 0.5f));
+                TouchProject();
+            }
+            break;
+        }
+
+        case NODE_SEPARATOR:
+            ImGui::Separator();
+            break;
+
+        case NODE_SPACING:
+            ImGui::Spacing();
+            break;
+
+        case NODE_SAME_LINE:
+            ImGui::SameLine();
+            break;
+
+        case NODE_HEADER: {
+            if (ImGui::CollapsingHeader(labelId.c_str())) {
+                for (size_t i = 0; i < n.children.size(); ++i) {
+                    RenderOneNode(n.children[i]);
+                }
+            }
+            break;
+        }
+
+        case NODE_INDENT: {
+            ImGui::Indent();
+            for (size_t i = 0; i < n.children.size(); ++i) {
+                RenderOneNode(n.children[i]);
+            }
+            ImGui::Unindent();
+            break;
+        }
+
+        case NODE_DRAGFLOAT: {
+            float sp = n.step > 0.0f ? n.step : 1.0f;
+            ImGui::DragFloat(labelId.c_str(), &n.sliderValue, sp, n.sliderMin, n.sliderMax, "%.2f");
+            break;
+        }
+
+        case NODE_INPUTINT: {
+            int sp = (int)(n.step > 0.0f ? n.step : 1.0f);
+            ImGui::InputInt(labelId.c_str(), &n.intValue, sp, sp * 10);
+            break;
+        }
+
+        case NODE_RADIO: {
+            std::vector<std::string> items = SplitComboLocal(n.comboItems);
+            int cur = n.comboIndex;
+            if (cur < 0 || cur >= (int)items.size()) cur = 0;
+            for (size_t i = 0; i < items.size(); ++i) {
+                if (i > 0) ImGui::SameLine();
+                ImGui::PushID((int)i);
+                if (ImGui::RadioButton(items[i].c_str(), cur == (int)i)) {
+                    n.comboIndex = (int)i;
+                    TouchProject();
+                }
+                ImGui::PopID();
+            }
+            break;
+        }
+
+        case NODE_TABLE: {
+            int cols = n.cols < 1 ? 1 : (n.cols > 16 ? 16 : n.cols);
+            ImVec2 tstart = ImGui::GetCursorScreenPos();
+            std::string tid = "##tbl" + std::to_string(n.id);
+            if (ImGui::BeginTable(tid.c_str(), cols)) {
+                for (size_t i = 0; i < n.children.size(); ++i) {
+                    ImGui::TableNextColumn();
+                    RenderOneNode(n.children[i]);
+                }
+                ImGui::EndTable();
+            }
+            ImVec2 tend = ImGui::GetCursorScreenPos();
+            if (tend.y > tstart.y) {
+                pickRects_.push_back(PickRect{n.id, tstart, ImVec2(tend.x, tend.y)});
+            }
+            break;
+        }
+
+        case NODE_TREE: {
+            ImVec2 tstart = ImGui::GetCursorScreenPos();
+            ImGuiTreeNodeFlags f = ImGuiTreeNodeFlags_SpanAvailWidth;
+            if (!n.collapsed) f |= ImGuiTreeNodeFlags_DefaultOpen;
+            bool open = ImGui::TreeNodeEx(labelId.c_str(), f);
+            n.collapsed = !open;
+            if (open) {
+                for (size_t i = 0; i < n.children.size(); ++i) {
+                    RenderOneNode(n.children[i]);
+                }
+                ImGui::TreePop();
+            }
+            ImVec2 tend = ImGui::GetCursorScreenPos();
+            if (tend.y > tstart.y) {
+                pickRects_.push_back(PickRect{n.id, tstart, ImVec2(tend.x, tend.y)});
+            }
+            break;
+        }
+
+        case NODE_TABBAR: {
+            ImVec2 tstart = ImGui::GetCursorScreenPos();
+            std::string tid = "##tabs" + std::to_string(n.id);
+            if (ImGui::BeginTabBar(tid.c_str())) {
+                for (size_t i = 0; i < n.children.size(); ++i) {
+                    Node& child = n.children[i];
+                    std::string tabName = child.label + "###tab" + std::to_string(child.id);
+                    if (ImGui::BeginTabItem(tabName.c_str())) {
+                        // 标签页头本身也记一个命中区：不然空标签页选不中，就没法往里加东西
+                        ImVec2 tabMin = ImGui::GetItemRectMin();
+                        ImVec2 tabMax = ImGui::GetItemRectMax();
+                        if (tabMax.x > tabMin.x) pickRects_.push_back(PickRect{child.id, tabMin, tabMax});
+                        if (kNodeTypes[child.type].container) {
+                            for (size_t k = 0; k < child.children.size(); ++k) {
+                                RenderOneNode(child.children[k]);
+                            }
+                        } else {
+                            RenderOneNode(child);
+                        }
+                        ImGui::EndTabItem();
+                    }
+                }
+                ImGui::EndTabBar();
+            }
+            ImVec2 tend = ImGui::GetCursorScreenPos();
+            if (tend.y > tstart.y) {
+                pickRects_.push_back(PickRect{n.id, tstart, ImVec2(tend.x, tend.y)});
+            }
+            break;
+        }
+
+        case NODE_PROGRESSBAR: {
+            float v = n.sliderValue;
+            if (v < 0.0f) v = 0.0f;
+            if (v > 1.0f) v = 1.0f;
+            char pct[32];
+            snprintf(pct, sizeof(pct), "%.0f%%", v * 100.0f);
+            ImGui::ProgressBar(v, ImVec2(n.width > 40.0f ? n.width : 0.0f, 0.0f), pct);
+            break;
+        }
+
+        case NODE_TEXTWRAP:
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextUnformatted(lbl.c_str());
+            ImGui::PopTextWrapPos();
+            break;
+
+        case NODE_INPUTFLOAT: {
+            float sp = n.step > 0.0f ? n.step : 0.1f;
+            ImGui::InputFloat(labelId.c_str(), &n.sliderValue, sp, sp * 10.0f, "%.2f");
+            break;
+        }
+
+        case NODE_SLIDERINT: {
+            int lo = (int)n.sliderMin, hi = (int)n.sliderMax;
+            if (hi <= lo) hi = lo + 100;
+            ImGui::SliderInt(labelId.c_str(), &n.intValue, lo, hi);
+            break;
+        }
+
+        case NODE_DRAGINT: {
+            float sp = n.step > 0.0f ? n.step : 1.0f;
+            int lo = (int)n.sliderMin, hi = (int)n.sliderMax;
+            if (hi <= lo) hi = lo + 100;
+            ImGui::DragInt(labelId.c_str(), &n.intValue, sp, lo, hi);
+            break;
+        }
+
+        case NODE_SELECTABLE: {
+            if (ImGui::Selectable(labelId.c_str(), &n.boolValue, ImGuiSelectableFlags_None,
+                                  ImVec2(n.width > 40.0f ? n.width : 0.0f, 0.0f))) {
+                status_ = "选中行：" + lbl;
+                statusTime_ = 1.5f;
+            }
+            break;
+        }
+
+        case NODE_LISTBOX: {
+            std::vector<std::string> items = SplitComboLocal(n.comboItems);
+            if (items.empty()) {
+                items.push_back("选项1");
+                items.push_back("选项2");
+            }
+            int idx = n.comboIndex;
+            if (idx < 0) idx = 0;
+            if (idx >= (int)items.size()) idx = (int)items.size() - 1;
+            ImVec2 sz(n.width > 60.0f ? n.width : 0.0f, n.height > 30.0f ? n.height : 0.0f);
+            if (ImGui::BeginListBox(labelId.c_str(), sz)) {
+                for (size_t i = 0; i < items.size(); ++i) {
+                    bool sel = ((int)i == idx);
+                    if (ImGui::Selectable(items[i].c_str(), sel)) {
+                        n.comboIndex = (int)i;
+                        TouchProject();
+                    }
+                    if (sel) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndListBox();
+            } else {
+                ImGui::EndListBox();
+            }
+            break;
+        }
+
+        case NODE_PLOTLINES: {
+            static float kPlot[64];
+            static bool kPlotInit = false;
+            if (!kPlotInit) {
+                for (int i = 0; i < 64; ++i) kPlot[i] = 0.5f + 0.45f * sinf((float)i * 0.32f);
+                kPlotInit = true;
+            }
+            int count = n.cols;
+            if (count < 6) count = 6;
+            if (count > 64) count = 64;
+            ImVec2 sz(n.width > 60.0f ? n.width : 220.0f, n.height > 30.0f ? n.height : 60.0f);
+            if (n.aux == 1)
+                ImGui::PlotHistogram(labelId.c_str(), kPlot, count, 0, nullptr, 0.0f, 1.0f, sz);
+            else
+                ImGui::PlotLines(labelId.c_str(), kPlot, count, 0, nullptr, 0.0f, 1.0f, sz);
+            break;
+        }
+
+        case NODE_CHILD: {
+            ImVec2 cstart = ImGui::GetCursorScreenPos();
+            std::string cid = "##child" + std::to_string(n.id);
+            ImVec2 sz(n.width > 60.0f ? n.width : 260.0f, n.height > 40.0f ? n.height : 150.0f);
+            bool dim = (n.alpha < 1.0f);
+            if (dim) {
+                ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_ChildBg);
+                bg.w = n.alpha;
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, bg);
+            }
+            if (ImGui::BeginChild(cid.c_str(), sz, ImGuiChildFlags_Border)) {
+                for (size_t i = 0; i < n.children.size(); ++i) RenderOneNode(n.children[i]);
+                ImGui::EndChild();
+            } else {
+                ImGui::EndChild();
+            }
+            if (dim) ImGui::PopStyleColor();
+            ImVec2 cend = ImGui::GetCursorScreenPos();
+            if (cend.y > cstart.y)
+                pickRects_.push_back(PickRect{n.id, cstart, ImVec2(cend.x, cend.y)});
+            break;
+        }
+
+        case NODE_GROUP: {
+            ImGui::BeginGroup();
+            for (size_t i = 0; i < n.children.size(); ++i) RenderOneNode(n.children[i]);
+            ImGui::EndGroup();
+            ImVec2 gmin = ImGui::GetItemRectMin();
+            ImVec2 gmax = ImGui::GetItemRectMax();
+            if (gmax.x > gmin.x && gmax.y > gmin.y)
+                pickRects_.push_back(PickRect{n.id, gmin, gmax});
+            break;
+        }
+
+        case NODE_TEXT_DISABLED:
+            ImGui::TextDisabled("%s", lbl.c_str());
+            break;
+
+        case NODE_LABEL_TEXT: {
+            std::string val = n.extra.empty() ? lbl : n.extra;
+            ImGui::LabelText(n.label.empty() ? "标签" : n.label.c_str(), "%s", val.c_str());
+            break;
+        }
+
+        case NODE_IMAGE:
+        case NODE_IMAGE_BUTTON: {
+            ImVec2 sz(n.width > 20.0f ? n.width : 160.0f, n.height > 20.0f ? n.height : 110.0f);
+            ImVec2 p0 = ImGui::GetCursorScreenPos();
+            ImGui::Dummy(sz);
+            ImVec2 p1(p0.x + sz.x, p0.y + sz.y);
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(p0, p1, IM_COL32(38, 44, 56, 255));
+            // 网格纹：一眼能看出这里要放纹理
+            for (float gx = 16.0f; gx < sz.x; gx += 16.0f)
+                dl->AddLine(ImVec2(p0.x + gx, p0.y), ImVec2(p0.x + gx, p1.y), IM_COL32(56, 66, 84, 255));
+            for (float gy = 16.0f; gy < sz.y; gy += 16.0f)
+                dl->AddLine(ImVec2(p0.x, p0.y + gy), ImVec2(p1.x, p0.y + gy), IM_COL32(56, 66, 84, 255));
+            dl->AddRect(p0, p1, IM_COL32(110, 124, 150, 255));
+            const char* cap = (n.type == NODE_IMAGE_BUTTON) ? "图片按钮（导出时传纹理）" : "图片（导出时传纹理）";
+            dl->AddText(ImVec2(p0.x + 8.0f, p0.y + 6.0f), IM_COL32(150, 165, 190, 255), cap);
+            break;
+        }
+
+        case NODE_ARROW_BUTTON: {
+            static const ImGuiDir kDirs[4] = {ImGuiDir_Up, ImGuiDir_Down, ImGuiDir_Left, ImGuiDir_Right};
+            int d = n.aux;
+            if (d < 0 || d > 3) d = 0;
+            ImGui::ArrowButton(("##arrow" + std::to_string(n.id)).c_str(), kDirs[d]);
+            break;
+        }
+
+        case NODE_INVISIBLE_BTN: {
+            ImVec2 sz(n.width > 20.0f ? n.width : 120.0f, n.height > 20.0f ? n.height : 40.0f);
+            ImVec2 p0 = ImGui::GetCursorScreenPos();
+            ImGui::InvisibleButton(("##inv" + std::to_string(n.id)).c_str(), sz);
+            if (!playMode_) EditHintBox(p0, ImVec2(p0.x + sz.x, p0.y + sz.y), "隐形按钮");
+            break;
+        }
+
+        case NODE_COLOR_BUTTON: {
+            ImVec2 sz(n.width > 10.0f ? n.width : 0.0f, n.height > 10.0f ? n.height : 0.0f);
+            ImGui::ColorButton(("##cb" + std::to_string(n.id)).c_str(),
+                               ImGui::ColorConvertU32ToFloat4(n.color),
+                               ImGuiColorEditFlags_None, sz);
+            break;
+        }
+
+        case NODE_CHECKBOX_FLAGS: {
+            int bit = n.aux;
+            if (bit < 0) bit = 0;
+            if (bit > 30) bit = 30;
+            if (ImGui::CheckboxFlags(labelId.c_str(), &n.intValue, 1 << bit)) TouchProject();
+            break;
+        }
+
+        case NODE_MENU_BAR: {
+            ImVec2 mstart = ImGui::GetCursorScreenPos();
+            if (ImGui::BeginMenuBar()) {
+                for (size_t i = 0; i < n.children.size(); ++i) RenderOneNode(n.children[i]);
+                ImGui::EndMenuBar();
+            }
+            ImVec2 mend = ImGui::GetCursorScreenPos();
+            if (mend.y > mstart.y) {
+                pickRects_.push_back(PickRect{n.id, mstart, ImVec2(mend.x, mend.y)});
+            } else {
+                // 窗口没开 MenuBar 时这里画不出来，给个占位命中区，至少能选中
+                pickRects_.push_back(PickRect{n.id, mstart,
+                                              ImVec2(mstart.x + 140.0f,
+                                                     mstart.y + ImGui::GetTextLineHeight() + 4.0f)});
+                if (!playMode_)
+                    EditHintBox(mstart, ImVec2(mstart.x + 140.0f,
+                                               mstart.y + ImGui::GetTextLineHeight() + 4.0f),
+                                "菜单栏（需放在窗口第一个位置）");
+            }
+            break;
+        }
+
+        case NODE_MENU: {
+            ImVec2 mstart = ImGui::GetCursorScreenPos();
+            if (ImGui::BeginMenu(n.label.empty() ? "菜单" : n.label.c_str())) {
+                for (size_t i = 0; i < n.children.size(); ++i) RenderOneNode(n.children[i]);
+                ImGui::EndMenu();
+            }
+            ImVec2 mend = ImGui::GetCursorScreenPos();
+            if (mend.x > mstart.x || mend.y > mstart.y)
+                pickRects_.push_back(PickRect{n.id, mstart,
+                                              ImVec2(mstart.x + 120.0f, mstart.y + ImGui::GetTextLineHeight())});
+            break;
+        }
+
+        case NODE_MENU_ITEM: {
+            if (ImGui::MenuItem(n.label.empty() ? "菜单项" : n.label.c_str(), nullptr, &n.boolValue))
+                TouchProject();
+            break;
+        }
+
+        case NODE_INPUTTEXT_ML: {
+            ImVec2 sz(n.width > 60.0f ? n.width : 0.0f, n.height > 30.0f ? n.height : 0.0f);
+            ImGui::InputTextMultiline(labelId.c_str(), n.textBuf, sizeof(n.textBuf), sz);
+            break;
+        }
+
+        case NODE_INPUTTEXT_HINT: {
+            const char* hint = n.extra.empty() ? "请输入…" : n.extra.c_str();
+            ImGui::InputTextWithHint(labelId.c_str(), hint, n.textBuf, sizeof(n.textBuf));
+            break;
+        }
+
+        case NODE_NUM2:
+        case NODE_NUM3:
+        case NODE_NUM4: {
+            int cnt = (n.type == NODE_NUM2) ? 2 : (n.type == NODE_NUM3) ? 3 : 4;
+            float sp = n.step > 0.0f ? n.step : 1.0f;
+            int mode = n.aux;
+            if (mode == 1) {
+                if (cnt == 2)      ImGui::SliderFloat2(labelId.c_str(), n.vec, n.sliderMin, n.sliderMax);
+                else if (cnt == 3) ImGui::SliderFloat3(labelId.c_str(), n.vec, n.sliderMin, n.sliderMax);
+                else               ImGui::SliderFloat4(labelId.c_str(), n.vec, n.sliderMin, n.sliderMax);
+            } else if (mode == 2) {
+                if (cnt == 2)      ImGui::InputFloat2(labelId.c_str(), n.vec, "%.2f");
+                else if (cnt == 3) ImGui::InputFloat3(labelId.c_str(), n.vec, "%.2f");
+                else               ImGui::InputFloat4(labelId.c_str(), n.vec, "%.2f");
+            } else {
+                if (cnt == 2)      ImGui::DragFloat2(labelId.c_str(), n.vec, sp);
+                else if (cnt == 3) ImGui::DragFloat3(labelId.c_str(), n.vec, sp);
+                else               ImGui::DragFloat4(labelId.c_str(), n.vec, sp);
+            }
+            break;
+        }
+
+        case NODE_SLIDER_ANGLE: {
+            float lo = n.sliderMin, hi = n.sliderMax;
+            if (hi <= lo) { lo = -360.0f; hi = 360.0f; }
+            ImGui::SliderAngle(labelId.c_str(), &n.sliderValue, lo, hi, "%.0f deg");
+            break;
+        }
+
+        case NODE_CODE: {
+            ImVec2 p0 = ImGui::GetCursorScreenPos();
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.62f, 0.70f, 0.82f, 1.0f));
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextUnformatted(n.extra.empty() ? "// 点属性面板写代码" : n.extra.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::PopStyleColor();
+            if (!playMode_) {
+                ImVec2 p1 = ImGui::GetItemRectMax();
+                ImGui::GetWindowDrawList()->AddRect(ImVec2(p0.x - 3.0f, p0.y - 2.0f),
+                                                    ImVec2(p1.x + 3.0f, p1.y + 2.0f),
+                                                    IM_COL32(120, 140, 170, 150));
+                (void)p0;
+            }
+            break;
+        }
+
+        case NODE_DUMMY: {
+            ImVec2 sz(n.width > 10.0f ? n.width : 80.0f, n.height > 10.0f ? n.height : 24.0f);
+            ImVec2 p0 = ImGui::GetCursorScreenPos();
+            ImGui::Dummy(sz);
+            if (!playMode_) EditHintBox(p0, ImVec2(p0.x + sz.x, p0.y + sz.y), "占位块");
+            break;
+        }
+
+        case NODE_NEWLINE: {
+            ImVec2 p0 = ImGui::GetCursorScreenPos();
+            ImGui::NewLine();
+            ImVec2 p1(p0.x + 70.0f, p0.y + ImGui::GetTextLineHeight());
+            if (!playMode_) EditHintBox(p0, p1, "换行");
+            pickRects_.push_back(PickRect{n.id, p0, p1});
+            break;
+        }
+
+        case NODE_ALIGN_TEXT: {
+            ImVec2 p0 = ImGui::GetCursorScreenPos();
+            ImGui::AlignTextToFramePadding();
+            ImVec2 p1(p0.x + 90.0f, p0.y + ImGui::GetTextLineHeight());
+            if (!playMode_) EditHintBox(p0, p1, "对齐文本");
+            pickRects_.push_back(PickRect{n.id, p0, p1});
+            break;
+        }
+
+        default:
+            break;
+    }
+
+    // 悬停提示（设置了才生效）
+    if (!n.tip.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", n.tip.c_str());
+
+    // 普通控件：记录矩形用于点选（窗口在 Begin 里单独记录）
+    if (n.type != NODE_WINDOW && n.type != NODE_TABLE && n.type != NODE_TREE &&
+        n.type != NODE_TABBAR && n.type != NODE_CHILD && n.type != NODE_GROUP &&
+        n.type != NODE_MENU_BAR && n.type != NODE_MENU &&
+        n.type != NODE_NEWLINE && n.type != NODE_ALIGN_TEXT) {
+        ImVec2 rmin = ImGui::GetItemRectMin();
+        ImVec2 rmax = ImGui::GetItemRectMax();
+        if (rmax.x > rmin.x && rmax.y > rmin.y) {
+            pickRects_.push_back(PickRect{n.id, rmin, rmax});
+        }
+    }
+
+    if (n.disabled) ImGui::EndDisabled();
+    ImGui::PopID();
+}
+
+// 把样式编辑器里的值应用到「预览上下文」
+void Editor::ApplyPreviewStyle() {
+    if (!previewCtx_) return;
+    // 样式只改预览那个上下文；这里是从编辑器 UI 里调过来的，
+    // 不切上下文会把编辑器自己的界面也改花
+    ImGuiContext* cur = ImGui::GetCurrentContext();
+    ImGui::SetCurrentContext(previewCtx_);
+    ImGuiStyle& st = ImGui::GetStyle();
+    st.WindowRounding = style_.windowRounding;
+    st.FrameRounding = style_.frameRounding;
+    st.ChildRounding = style_.childRounding;
+    st.TabRounding = style_.tabRounding;
+    st.PopupRounding = style_.popupRounding;
+    st.ItemSpacing = ImVec2(style_.itemSpacingX, style_.itemSpacingY);
+    st.WindowPadding = ImVec2(style_.windowPaddingX, style_.windowPaddingY);
+    st.WindowBorderSize = 1.0f;
+    st.ChildBorderSize = 1.0f;
+
+    ImVec4* c = st.Colors;
+    c[ImGuiCol_WindowBg] = style_.windowBg;
+    c[ImGuiCol_ChildBg] = style_.childBg;
+    c[ImGuiCol_Text] = style_.text;
+    c[ImGuiCol_Border] = style_.border;
+    c[ImGuiCol_Button] = style_.accent;
+    c[ImGuiCol_ButtonHovered] = ImVec4(style_.accent.x * 1.12f, style_.accent.y * 1.12f,
+                                      style_.accent.z * 1.12f, 1.0f);
+    c[ImGuiCol_ButtonActive] = ImVec4(style_.accent.x * 0.85f, style_.accent.y * 0.85f,
+                                      style_.accent.z * 0.85f, 1.0f);
+    c[ImGuiCol_CheckMark] = style_.accent;
+    c[ImGuiCol_SliderGrab] = style_.accent;
+    c[ImGuiCol_SliderGrabActive] = style_.accent;
+    c[ImGuiCol_Header] = ImVec4(style_.accent.x, style_.accent.y, style_.accent.z, 0.42f);
+    c[ImGuiCol_HeaderHovered] = ImVec4(style_.accent.x, style_.accent.y, style_.accent.z, 0.62f);
+    c[ImGuiCol_Tab] = ImVec4(style_.accent.x * 0.55f, style_.accent.y * 0.55f,
+                             style_.accent.z * 0.55f, 1.0f);
+    c[ImGuiCol_TabSelected] = style_.accent;
+
+    ImGui::SetCurrentContext(cur);
+}
+
+// ============================ 项目 ============================
+void Editor::NewProject() {
+    roots_.clear();
+    selectedId_ = -1;
+    nextId_ = 1;
+
+    Node win;
+    win.id = nextId_++;
+    win.type = NODE_WINDOW;
+    win.label = "调试菜单";
+    win.width = 320.0f;
+    win.height = 320.0f;
+    win.posX = 40.0f;
+    win.posY = 40.0f;
+    win.noCollapse = true;
+
+    Node t;
+    t.id = nextId_++;
+    t.type = NODE_TEXT;
+    t.label = "状态信息";
+    win.children.push_back(t);
+
+    Node b;
+    b.id = nextId_++;
+    b.type = NODE_BUTTON;
+    b.label = "开火";
+    b.width = 160.0f;
+    b.height = 32.0f;
+    win.children.push_back(b);
+
+    Node cb;
+    cb.id = nextId_++;
+    cb.type = NODE_CHECKBOX;
+    cb.label = "无限子弹";
+    cb.varName = "infiniteAmmo";
+    win.children.push_back(cb);
+
+    Node sl;
+    sl.id = nextId_++;
+    sl.type = NODE_SLIDER;
+    sl.label = "跳跃高度";
+    sl.varName = "jumpHeight";
+    sl.sliderMin = 0.0f;
+    sl.sliderMax = 10.0f;
+    sl.sliderValue = 5.0f;
+    win.children.push_back(sl);
+
+    Node cbx;
+    cbx.id = nextId_++;
+    cbx.type = NODE_COMBO;
+    cbx.label = "自瞄部位";
+    cbx.varName = "aimPart";
+    cbx.comboItems = "头部,胸部,随机";
+    win.children.push_back(cbx);
+
+    roots_.push_back(win);
+    dirty_ = true;
+    status_ = "已新建示例项目";
+    statusTime_ = 2.0f;
+}
+
+bool Editor::SaveProject(std::string* err) {
+    if (workDir_.empty()) {
+        if (err) *err = "工作目录未设置";
+        return false;
+    }
+    EnsureDir(workDir_);
+
+    std::string path = workDir_ + "/project.imguiproj";
+    std::ofstream f(path.c_str(), std::ios::binary);
+    if (!f.good()) {
+        if (err) *err = "无法写入 " + path;
+        return false;
+    }
+    f << "IMGUI-EDITOR 1\n";
+    f << "nextId " << nextId_ << "\n";
+    f << "roots " << roots_.size() << "\n";
+    for (size_t i = 0; i < roots_.size(); ++i) {
+        WriteNode(f, roots_[i]);
+    }
+    f.close();
+    dirty_ = false;
+    status_ = "已保存：" + path;
+    statusTime_ = 3.0f;
+    return true;
+}
+
+bool Editor::LoadProject(std::string* err) {
+    if (workDir_.empty()) {
+        if (err) *err = "工作目录未设置";
+        return false;
+    }
+    std::string path = workDir_ + "/project.imguiproj";
+    std::ifstream f(path.c_str(), std::ios::binary);
+    if (!f.good()) {
+        if (err) *err = "没有找到项目文件";
+        return false;
+    }
+    std::string magic;
+    int version = 0;
+    f >> magic >> version;
+    if (magic != "IMGUI-EDITOR") {
+        if (err) *err = "项目文件格式不对";
+        return false;
+    }
+    std::string tag;
+    int nextId = 1, count = 0;
+    f >> tag >> nextId;
+    f >> tag >> count;
+
+    roots_.clear();
+    for (int i = 0; i < count; ++i) {
+        roots_.push_back(ReadNode(f));
+    }
+    nextId_ = nextId;
+    if (nextId_ < 2) nextId_ = 100;
+    selectedId_ = -1;
+    dirty_ = false;
+    status_ = "已加载：" + path;
+    statusTime_ = 3.0f;
+    return true;
+}

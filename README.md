@@ -1,0 +1,166 @@
+# Android ImGui Visual Editor
+
+<p align="center">
+  <b>在手机上拖拽搭建 Dear ImGui 界面，一键导出 C++ 代码。</b><br/>
+  <b>Build Dear ImGui UIs by drag &amp; drop on your phone. Export runnable C++ in one click.</b>
+</p>
+
+<p align="center">
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Android%208.0%2B-3DDC84?logo=android&logoColor=white"/>
+  <img alt="NDK" src="https://img.shields.io/badge/NDK-r27c-blue"/>
+  <img alt="ImGui" src="https://img.shields.io/badge/Dear%20ImGui-1.91.5-orange"/>
+  <img alt="License" src="https://img.shields.io/badge/license-MIT-green"/>
+</p>
+
+一个运行在安卓设备上的 Dear ImGui 可视化拖拽编辑器，基于 **NDK + OpenGL ES 3** 原生渲染。
+A drag-and-drop visual editor for Dear ImGui running on Android, built with **NDK + OpenGL ES 3** native rendering.
+
+> 无需桌面端，手机上直接拖拽搭建 ImGui UI，一键导出 C++ 代码。
+> No desktop required — design ImGui UI right on your phone and export C++ code with one click.
+>
+> 💬 QQ Group（交流群）: **749827214**
+
+---
+
+## 功能特性 / Features
+
+**中文**
+
+- 原生 Dear ImGui 真实渲染预览，和最终运行效果一致（不是贴图模拟）
+- ImGui 原生组件支持：文本、按钮、滑块、拖拽数值、表格、树形、Tab、菜单、弹窗、颜色选择、图片组件等 50+ 种
+- 组件搜索面板，方便快速查找控件
+- 样式编辑器：实时调整 ImGuiStyle（圆角、间距、配色），一并导出
+- 支持导入 C++ 反向解析，把已有 ImGui 代码转为节点树
+- 试玩模式：画布锁定，用来交互测试 UI
+- 安卓沉浸横屏模式，适配游戏式全屏
+- 字体加载：支持本地字体文件，解决方块 / 问号乱码
+- 打包方案：支持 Termux 本地编译打包、AIDE 工程
+- **适配 Android 16 的 16KB 内存页对齐**，规避新版系统 `dlopen` 闪退问题
+- 撤销 / 重做、控件复制、上下排序、删除
+
+**English**
+
+- Real native Dear ImGui rendering preview — identical to the final runtime result, not a mock-up
+- 50+ native ImGui widgets: text, button, slider, drag value, table, tree, tab, menu, popup, color picker, image, …
+- Widget search panel for quickly finding controls
+- Style editor: tweak `ImGuiStyle` (rounding, spacing, colors) live and export it together with the UI
+- Import & reverse-parse existing ImGui C++ code into a node tree
+- Play mode: canvas locked for interactive UI testing
+- Immersive landscape mode, game-style fullscreen
+- Custom font loading to fix tofu boxes / "?" garbled glyphs
+- On-device build: Termux scripts and an AIDE project
+- **Android 16 ready — 16 KB page alignment**, avoids the `dlopen` crash on new devices
+- Undo / redo, duplicate, move up / down, delete
+
+---
+
+## 编译与打包 / Build & Packaging
+
+两种手机端构建方式，都不需要 Android SDK / Gradle。
+Two on-device build paths — no Android SDK, no Gradle required.
+
+### 1. Termux
+
+```bash
+pkg install git clang aapt openjdk-17 zip unzip zipalign apksigner
+cd ImGuiNativeEditor
+
+bash termux/build-termux.sh     # 全流程：编 so + 编 dex + 打包 + 签名
+# 或，已经有 .so 时只打包：
+bash termux/pack-apk.sh
+```
+
+- 依赖：git、clang、aapt、ecj、r8、zipalign、apksigner（`termux/libs/` 里已带 jar）
+- 编译 `.so` 时必须带 **16KB 页对齐**链接参数：`-Wl,-z,max-page-size=16384`
+- 打包时 `.so` 必须 **不压缩（stored）** 存入 APK，并 `zipalign -p`
+- 详细说明见 [`termux/TERMUX.md`](termux/TERMUX.md)
+
+### 2. AIDE
+
+- 用 AIDE 打开 `aide/` 工程（`jni/Android.mk` 已配好）
+- `ndk-build` 编原生库，AIDE 一键运行安装
+- 说明见 [`aide/README-AIDE.md`](aide/README-AIDE.md)
+
+### 3. 桌面 / CI（可选）
+
+```bash
+bash build.sh /path/to/android-ndk-r27c
+# 产物：dist/ImGuiEditor.apk
+```
+
+---
+
+## 安装 / Install
+
+从 [Releases](../../releases) 下载最新 `ImGuiEditor.apk`，传到手机点开安装即可。
+Download the latest `ImGuiEditor.apk` from [Releases](../../releases) and install it.
+
+- 最低版本 / Minimum: **Android 8.0 (API 26)**
+- ABI: **arm64-v8a**
+- 首次安装需允许「未知来源」/ Allow "install from unknown sources"
+
+---
+
+## 已知事项 / Known Issues
+
+**中文**
+
+- 系统输入法依赖 Java 壳 Activity，纯 NativeActivity 无法直接唤起系统联想输入法
+- 图片组件仅占位预览，导出代码需自行填入纹理加载逻辑
+- 最低建议 Android 版本：API 26（安卓 8.0）
+- 预览区字体为内置烘焙图集，极生僻字 / emoji 可能显示为方块
+
+**English**
+
+- Predictive IME relies on a thin Java wrapper Activity; a pure `NativeActivity` cannot summon the system keyboard with word suggestions
+- Image widget is placeholder-only — fill in your own texture loading in the exported code
+- Minimum recommended Android version: API 26 (Android 8.0)
+- Preview font is a baked atlas, so very rare glyphs / emoji may render as tofu
+
+---
+
+## 项目结构 / Project Layout
+
+```
+ImGuiNativeEditor/
+├── src/                    C++ 主程序（main / editor / editor_ui / codegen）
+│   └── java/               Java 输入法代理 Activity
+├── third_party/
+│   ├── imgui/              Dear ImGui 1.91.5 + backends（android / opengl3）
+│   └── native_app_glue/    自带 glue，不依赖 NDK sources
+├── res/                    应用图标
+├── termux/                 手机端打包脚本 + 内置工具 jar
+├── aide/                   AIDE / ndk-build 工程（jni/Android.mk）
+├── tools/                  构建用 jar 与 aapt2（桌面端）
+├── docs/DEVELOPMENT.md     开发笔记与实现细节
+└── build.sh                桌面端一键构建
+```
+
+---
+
+## 许可证 / License
+
+本项目采用 **MIT License**，详见 [LICENSE](LICENSE)。
+This project is licensed under the **MIT License** — see [LICENSE](LICENSE).
+
+依赖 Dear ImGui，遵循其原 MIT 许可。
+Depends on [Dear ImGui](https://github.com/ocornut/imgui), also MIT licensed.
+
+---
+
+## 贡献 / Contributing
+
+欢迎提交 Issue、PR，新增组件、修复 bug、优化界面。
+Issues and pull requests are welcome — new widgets, bug fixes and UI polish are all appreciated.
+
+提 PR 前请尽量：
+- 保持「只需 NDK + JDK，不引入 Gradle / SDK」的构建方式
+- 新增控件时同步更新 `kNodeTypes`、存盘键与代码导出（`codegen.cpp`）
+
+---
+
+## 致谢 / Acknowledgements
+
+- [Dear ImGui](https://github.com/ocornut/imgui) — immediate-mode GUI 库
+- [android_native_app_glue](https://developer.android.com/ndk) — NDK 原生 Activity 胶水层
+- 以及所有提交反馈的朋友

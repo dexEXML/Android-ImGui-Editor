@@ -1,0 +1,20 @@
+// settings.gradle —— 单模块工程：根项目本身就是 app（不另建 app/ 子目录，
+// 这样 CMakeLists.txt、src/、res/、AndroidManifest.xml 的相对路径全都不用动，
+// build.sh 和 gradle 两条链路可以共用同一套源码和同一份 CMakeLists）
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = 'ImGuiNativeEditor'
