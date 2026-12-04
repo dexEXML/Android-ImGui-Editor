@@ -241,9 +241,11 @@ std::string Snippet(const std::vector<Node>& roots, const EditorStyle* st = null
 std::string FullDemo(const std::vector<Node>& roots, const EditorStyle* st = nullptr,
                      const std::vector<VarDecl>* decls = nullptr);
 std::string ModuleHeader(const std::vector<Node>& roots,
-                         const std::vector<VarDecl>* decls = nullptr);
+                         const std::vector<VarDecl>* decls = nullptr,
+                         const EditorStyle* st = nullptr);
 std::string ModuleSource(const std::vector<Node>& roots,
-                         const std::vector<VarDecl>* decls = nullptr);
+                         const std::vector<VarDecl>* decls = nullptr,
+                         const EditorStyle* st = nullptr);
 std::string StyleCode(const EditorStyle& st);
 }
 

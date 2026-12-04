@@ -137,8 +137,8 @@ void Editor::DrawExportPopup() {
             exportText_.clear();
             if (i == 0) exportText_ = codegen::Snippet(roots_, &style_, &vars_);
             else if (i == 1) exportText_ = codegen::FullDemo(roots_, &style_, &vars_);
-            else if (i == 2) exportText_ = codegen::ModuleHeader(roots_, &vars_);
-            else exportText_ = codegen::ModuleSource(roots_, &vars_);
+            else if (i == 2) exportText_ = codegen::ModuleHeader(roots_, &vars_, &style_);
+            else exportText_ = codegen::ModuleSource(roots_, &vars_, &style_);
         }
     }
     ImGui::TextDisabled("%s", kinds[exportKind_].desc);
@@ -172,8 +172,8 @@ void Editor::DrawExportPopup() {
         exportText_.clear();
         if (exportKind_ == 0) exportText_ = codegen::Snippet(roots_, &style_, &vars_);
         else if (exportKind_ == 1) exportText_ = codegen::FullDemo(roots_, &style_, &vars_);
-        else if (exportKind_ == 2) exportText_ = codegen::ModuleHeader(roots_, &vars_);
-        else exportText_ = codegen::ModuleSource(roots_, &vars_);
+        else if (exportKind_ == 2) exportText_ = codegen::ModuleHeader(roots_, &vars_, &style_);
+        else exportText_ = codegen::ModuleSource(roots_, &vars_, &style_);
     }
     ImGui::SameLine();
     if (ImGui::Button("关闭", ImVec2(100, 0))) ImGui::CloseCurrentPopup();
@@ -806,6 +806,51 @@ void Editor::DrawPropertyPanel() {
                 ImGui::TextDisabled("绑定后在变量表里统一改初值");
             else
                 ImGui::TextColored(ImVec4(0.45f, 0.80f, 0.60f, 1.0f), "已绑定 %s", n->bindVarName.c_str());
+        }
+    }
+
+    // 容器节点：一键把子项圈进多选，接着就能批量改
+    if (kNodeTypes[n->type].container && !n->children.empty()) {
+        ImGui::Separator();
+        ImGui::TextDisabled("子项批量处理（%d 个直接子项）", (int)n->children.size());
+        float cq = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+        if (ImGui::Button("选中全部子项", ImVec2(cq, 0))) {
+            std::vector<int> ids;
+            std::function<void(const std::vector<Node>&)> pick = [&](const std::vector<Node>& list) {
+                for (size_t k = 0; k < list.size(); ++k) {
+                    ids.push_back(list[k].id);
+                    pick(list[k].children);
+                }
+            };
+            pick(n->children);
+            selIds_ = ids;
+            multiSel_ = !ids.empty();
+            if (!ids.empty()) selectedId_ = ids.back();
+            previewDirty_ = true;
+            status_ = "已选中 " + std::to_string(ids.size()) + " 个子项";
+            statusTime_ = 1.8f;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("只选同类子项", ImVec2(cq, 0))) {
+            std::vector<int> ids;
+            std::function<void(const std::vector<Node>&)> pick2 = [&](const std::vector<Node>& list) {
+                for (size_t k = 0; k < list.size(); ++k) {
+                    if (list[k].type == n->type) ids.push_back(list[k].id);
+                    pick2(list[k].children);
+                }
+            };
+            pick2(n->children);
+            if (ids.empty()) {
+                status_ = std::string("子项里没有 ") + kNodeTypes[n->type].name;
+                statusTime_ = 2.0f;
+            } else {
+                selIds_ = ids;
+                multiSel_ = true;
+                selectedId_ = ids.back();
+                previewDirty_ = true;
+                status_ = "已选中 " + std::to_string(ids.size()) + " 个同类子项";
+                statusTime_ = 1.8f;
+            }
         }
     }
 
@@ -1696,11 +1741,11 @@ void Editor::ExportToFile(int kind) {
             filename = "menu_demo.cpp";
             break;
         case 2:
-            text = codegen::ModuleHeader(roots_, &vars_);
+            text = codegen::ModuleHeader(roots_, &vars_, &style_);
             filename = "imgui_menu.h";
             break;
         case 3:
-            text = codegen::ModuleSource(roots_, &vars_);
+            text = codegen::ModuleSource(roots_, &vars_, &style_);
             filename = "imgui_menu.cpp";
             break;
         default:
@@ -1736,6 +1781,43 @@ void Editor::ExportToFile(int kind) {
             ++copied;
         }
         if (copied > 0) {
+            // 顺手写一份清单：哪些素材、多大、被哪些控件引用
+            std::ofstream man((adir + "/README.md").c_str(), std::ios::binary);
+            if (man) {
+                man << "# 素材清单\n\n";
+                man << "由 ImGui 原生可视化编辑器导出，代码注释里的 `assets/xxx` 都指这里的文件。\n";
+                man << "纹理需要你自己加载（stb_image / AImageDecoder 等），编辑器不代管加载器。\n\n";
+                man << "| 文件 | 尺寸 | 体积 | 引用控件 |\n";
+                man << "| --- | --- | --- | --- |\n";
+                for (size_t i = 0; i < assets_.size(); ++i) {
+                    const AssetInfo& a = assets_[i];
+                    std::string users;
+                    std::function<void(const std::vector<Node>&)> walk2 = [&](const std::vector<Node>& list) {
+                        for (size_t k = 0; k < list.size(); ++k) {
+                            if (list[k].extra == a.name &&
+                                (list[k].type == NODE_IMAGE || list[k].type == NODE_IMAGE_BUTTON)) {
+                                if (!users.empty()) users += "、";
+                                users += list[k].label.empty() ? std::string("图片") : list[k].label;
+                            }
+                            walk2(list[k].children);
+                        }
+                    };
+                    walk2(roots_);
+                    if (users.empty()) users = "（未引用）";
+                    char dims[32];
+                    if (a.w > 0) std::snprintf(dims, sizeof(dims), "%d×%d", a.w, a.h);
+                    else std::snprintf(dims, sizeof(dims), "—");
+                    char kb[32];
+                    std::snprintf(kb, sizeof(kb), "%.0f KB", a.size / 1024.0);
+                    man << "| " << a.name << " | " << dims << " | " << kb << " | " << users << " |\n";
+                }
+                std::string font = CurrentCustomFontPath();
+                if (!font.empty()) {
+                    size_t sl = font.find_last_of('/');
+                    man << "\n字体：工程当前用自选字体 `" << (sl == std::string::npos ? font : font.substr(sl + 1))
+                        << "`，导出后需自行打包进 APK 的 assets 再加载。\n";
+                }
+            }
             status_ = "已导出 " + filename + "，素材 " + std::to_string(copied) + " 个";
             statusTime_ = 3.0f;
             exportPath_ = path;
@@ -2520,8 +2602,8 @@ void Editor::CollectTextChars(std::string& out) const {
            "主题预设深色浅色经典圆润高对比我的样式存工程目录换机不带槽空已存样式"
            "恢复默认"
            // 多选 / 多场景
-           "素材导入图片字体刷新目录也可以电脑上把文件直接丢进这刷新即可还没有点上面"
-           "当前内置随包走最省事重建字形图集清掉自选回字号范围在面板里调同样会烘进导出工程"
+           "子项批量处理直接全部只选同类圈进多选里没有"
+           "素材导入图片刷新目录也可以电脑上把文件直接丢进这刷新即可还没有点上面"
            "或用系统文件管理器放进选中图片控件就把指给它代码里带文件名注释"
            "多选加选取消批量复制删除绑定选一个变量还空逐条点谁场景改名当前工程共"
            "个新建空白至少保留一个切换进撤销栈按错撤销即可顶层节点";
@@ -3359,48 +3441,6 @@ void Editor::DrawAssetsPopup() {
     bool open = true;
     ImGui::Begin("素材", &open, ImGuiWindowFlags_NoSavedSettings);
     if (!open) { showAssets_ = false; ImGui::End(); return; }
-
-    static int assetTab = 0;
-    if (ImGui::BeginTabBar("##assettabs")) {
-        if (ImGui::BeginTabItem("图片")) { assetTab = 0; ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("字体")) { assetTab = 1; ImGui::EndTabItem(); }
-        ImGui::EndTabBar();
-    }
-
-    if (assetTab == 1) {
-        // 字体也是一份资源，放同一张清单里管，省得来回找
-        std::string cur = CurrentCustomFontPath();
-        ImGui::TextColored(ImVec4(0.55f, 0.72f, 0.95f, 1.0f), "当前字体");
-        if (cur.empty()) {
-            ImGui::TextDisabled("内置字体（随包走，最省事）");
-        } else {
-            size_t sl = cur.find_last_of('/');
-            std::string nm = (sl == std::string::npos) ? cur : cur.substr(sl + 1);
-            ImGui::Text("%s", nm.c_str());
-            ImGui::TextDisabled("%s", cur.c_str());
-        }
-        ImGui::TextDisabled("%s", FontStatusLine().c_str());
-        ImGui::Separator();
-
-        float hw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-        if (ImGui::Button("导入 .ttf / .otf", ImVec2(hw, 0))) OpenFontPicker();
-        ImGui::SameLine();
-        if (ImGui::Button("重建字形图集", ImVec2(hw, 0))) {
-            RequestFontRebuild();
-            status_ = "正在重建字形图集";
-            statusTime_ = 1.8f;
-        }
-        ImGui::BeginDisabled(cur.empty());
-        if (ImGui::Button("清掉自选字体，回内置", ImVec2(-1, 0))) {
-            ClearCustomFont();
-            status_ = "已回内置字体";
-            statusTime_ = 1.8f;
-        }
-        ImGui::EndDisabled();
-        ImGui::TextDisabled("字号、字形范围在「字体」面板里调；这里的字体同样会烘进导出的工程");
-        ImGui::End();
-        return;
-    }
 
     float halfW = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
     if (ImGui::Button("＋ 导入图片", ImVec2(halfW, 0))) OpenImagePicker();

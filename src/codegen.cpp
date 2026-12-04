@@ -903,6 +903,26 @@ std::string StyleCode(const EditorStyle& st) {
     return out;
 }
 
+// 独立成函数的版本：外部工程里想改主题就改这一处
+static std::string ThemeFunction(const EditorStyle& st, const char* indent, bool isStatic = true) {
+    std::string p = indent ? indent : "";
+    std::string out;
+    out += p + "// 主题：编辑器里调好的 ImGuiStyle，套一次即可\n";
+    out += p + (isStatic ? "static void ApplyTheme()\n" : "void ApplyTheme()\n");
+    out += p + "{\n";
+    std::string body = StyleCode(st);
+    size_t start = 0;
+    while (start < body.size()) {
+        size_t nl = body.find('\n', start);
+        std::string line = (nl == std::string::npos) ? body.substr(start) : body.substr(start, nl - start);
+        if (!line.empty()) out += p + "    " + line + "\n";
+        if (nl == std::string::npos) break;
+        start = nl + 1;
+    }
+    out += p + "}\n";
+    return out;
+}
+
 // 把多行样式代码按 indent 缩进后拼进去
 static void AppendStyled(std::string& out, const EditorStyle* st, int indent) {
     if (!st) return;
@@ -940,14 +960,15 @@ std::string Snippet(const std::vector<Node>& roots, const EditorStyle* st,
     AppendComboArrays(out, vars);
     AppendStruct(out, vars, "MenuState", "");
     out += "static MenuState g;\n\n";
+    if (st) {
+        out += ThemeFunction(*st, "");
+        out += "\n";
+    }
     out += "void DrawMenu() {\n";
     if (st) {
-        out += "    // 样式（来自编辑器的样式面板），只初始化一次\n";
-        out += "    static bool styled = false;\n";
-        out += "    if (!styled) {\n";
-        out += "        styled = true;\n";
-        AppendStyled(out, st, 2);
-        out += "    }\n\n";
+        out += "    // 样式只套一次\n";
+        out += "    static bool themed = false;\n";
+        out += "    if (!themed) { themed = true; ApplyTheme(); }\n\n";
     }
     AppendDrawBody(out, roots, vars, "g");
     out += "}\n";
@@ -979,14 +1000,15 @@ std::string FullDemo(const std::vector<Node>& roots, const EditorStyle* st,
     AppendComboArrays(out, vars);
     AppendStruct(out, vars, "MenuState", "");
     out += "static MenuState g;\n\n";
+    if (st) {
+        out += ThemeFunction(*st, "");
+        out += "\n";
+    }
     out += "void DrawMenu() {\n";
     if (st) {
-        out += "    // 样式（来自编辑器的样式面板），只初始化一次\n";
-        out += "    static bool styled = false;\n";
-        out += "    if (!styled) {\n";
-        out += "        styled = true;\n";
-        AppendStyled(out, st, 2);
-        out += "    }\n\n";
+        out += "    // 样式只套一次\n";
+        out += "    static bool themed = false;\n";
+        out += "    if (!themed) { themed = true; ApplyTheme(); }\n\n";
     }
     AppendDrawBody(out, roots, vars, "g");
     out += "}\n";
@@ -995,7 +1017,8 @@ std::string FullDemo(const std::vector<Node>& roots, const EditorStyle* st,
 }
 
 // ------------------------- 模块化 -------------------------
-std::string ModuleHeader(const std::vector<Node>& roots, const std::vector<VarDecl>* decls) {
+std::string ModuleHeader(const std::vector<Node>& roots, const std::vector<VarDecl>* decls,
+                         const EditorStyle* st) {
     std::vector<Var> vars;
     int counter = 1;
     CollectVars(roots, vars, &counter, decls);
@@ -1010,13 +1033,16 @@ std::string ModuleHeader(const std::vector<Node>& roots, const std::vector<VarDe
     out += "#include <cstdint>\n\n";
     out += "namespace ImGuiMenu {\n\n";
     AppendStruct(out, vars, "State", "    ");
-    out += "void Draw(State& s);\n\n";
+    out += "void Draw(State& s);\n";
+    if (st) out += "\n// 套用编辑器里调好的主题（实现在 .cpp 里）\nvoid ApplyTheme();\n";
+    out += "\n";
     out += "extern State g_state;\n\n";
     out += "} // namespace ImGuiMenu\n";
     return out;
 }
 
-std::string ModuleSource(const std::vector<Node>& roots, const std::vector<VarDecl>* decls) {
+std::string ModuleSource(const std::vector<Node>& roots, const std::vector<VarDecl>* decls,
+                         const EditorStyle* st) {
     std::vector<Var> vars;
     int counter = 1;
     CollectVars(roots, vars, &counter, decls);
@@ -1029,7 +1055,15 @@ std::string ModuleSource(const std::vector<Node>& roots, const std::vector<VarDe
     out += "namespace ImGuiMenu {\n\n";
     AppendComboArrays(out, vars);
     out += "State g_state;\n\n";
+    if (st) {
+        out += ThemeFunction(*st, "", false);
+        out += "\n";
+    }
     out += "void Draw(State& s) {\n";
+    if (st) {
+        out += "    static bool themed = false;\n";
+        out += "    if (!themed) { themed = true; ApplyTheme(); }\n";
+    }
     AppendDrawBody(out, roots, vars, "s");
     out += "}\n\n";
     out += "} // namespace ImGuiMenu\n";
