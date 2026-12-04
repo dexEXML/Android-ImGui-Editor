@@ -57,6 +57,9 @@ A drag-and-drop visual editor for Dear ImGui running on Android, built with **ND
 - **对齐与布局**：等宽 / 等高 / 同尺寸 / 水平居中 / 垂直居中 / 等距分布，附网格对齐（松手即吸附，格距可调）
 - **中英界面**：工具栏一键切 CN / EN，语言记在工程目录 `ui.lang`；节点库 52 个控件名双语，搜索中英都能命中
 - **沉浸式守卫**：键盘起落后自动收回系统栏（部分 ROM 关键盘不恢复导航栏的问题已修）
+- **界面模板**：登录框 / 设置页 / 工具栏 / 消息弹窗一键插入，插完当普通节点改
+- **性能统计**：预览右上角浮层显示控件数、容器数、实时帧率、最大嵌套深度，嵌套过深会标黄提示
+- **导出自动声明变量**：需要保存状态的控件一律进结构体，已绑定变量直接复用，未绑定的按类型命名（`chk_7` / `sld_17` / `hint_3`），导出弹窗里直接报个数
 
 **English**
 
@@ -86,6 +89,9 @@ A drag-and-drop visual editor for Dear ImGui running on Android, built with **ND
 - **Align & layout**: same width / height / size, center H / V, distribute vertically, plus grid snap on release with adjustable step
 - **CN / EN UI**: one-tap language switch in the toolbar, remembered in `ui.lang`; all 52 widget names are bilingual and searchable in either language
 - **Immersive guard**: system bars are re-hidden after the keyboard closes (fixes ROMs that leave the nav bar on screen after typing)
+- **UI templates**: login form / settings page / toolbar / message dialog, inserted with one tap and then editable like any other nodes
+- **Performance overlay**: widget count, container count, live FPS and max nesting depth in the preview corner, with a warning when nesting gets deep
+- **Auto-declared state**: every stateful widget lands in the generated struct — bound variables are reused, unbound ones are named by type (`chk_7`, `sld_17`, `hint_3`), and the export dialog shows the count
 
 ---
 

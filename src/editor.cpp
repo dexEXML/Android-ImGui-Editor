@@ -670,6 +670,7 @@ void Editor::RenderOneNode(Node& n) {
             break;
 
         case NODE_INPUTTEXT:
+            if (n.width > 60.0f) ImGui::SetNextItemWidth(n.width);
             ImGui::InputText(labelId.c_str(), n.textBuf, sizeof(n.textBuf));
             break;
 
@@ -1100,6 +1101,7 @@ void Editor::RenderOneNode(Node& n) {
 
         case NODE_INPUTTEXT_HINT: {
             const char* hint = n.extra.empty() ? "请输入…" : n.extra.c_str();
+            if (n.width > 60.0f) ImGui::SetNextItemWidth(n.width);
             ImGui::InputTextWithHint(labelId.c_str(), hint, n.textBuf, sizeof(n.textBuf));
             break;
         }

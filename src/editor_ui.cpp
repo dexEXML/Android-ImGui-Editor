@@ -121,6 +121,7 @@ void Editor::DrawEditorUI() {
     DrawVarMonitor();
     DrawScenePopup();
     DrawAssetsPopup();
+    DrawTemplatePopup();
 }
 
 // ============================ 导出弹窗 ============================
@@ -156,9 +157,12 @@ void Editor::DrawExportPopup() {
         }
     }
     ImGui::TextDisabled("%s", kinds[exportKind_].desc);
+    ImGui::TextColored(ImVec4(0.45f, 0.78f, 0.62f, 1.0f),
+                       "自动声明：%d 个控件需要状态变量（已绑定变量的直接复用，未绑定的按类型自动命名）",
+                       codegen::StateVarCount(roots_));
 
     // 自检
-    std::vector<std::string> issues = codegen::Validate(roots_);
+    std::vector<std::string> issues = codegen::Validate(roots_, &vars_);
     if (!issues.empty()) {
         ImGui::Separator();
         ImGui::TextColored(ImVec4(0.90f, 0.28f, 0.30f, 1.0f), "发现 %d 个问题：",
@@ -312,6 +316,10 @@ void Editor::DrawToolbar() {
         statusTime_ = 1.8f;
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip(uiEnglish_ ? "Switch to 中文" : "Switch to English");
+    ImGui::SameLine();
+    if (ImGui::Button(T("模板"), ImVec2(bw, 0))) showTemplates_ = true;
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("常见界面骨架：登录框 / 设置页 / 工具栏 / 消息弹窗");
     ImGui::SameLine();
     if (ImGui::Button(T("素材"), ImVec2(bw, 0))) {
         showAssets_ = true;
@@ -542,6 +550,8 @@ void Editor::DrawPreviewPanel() {
     ImGui::SameLine();
     if (ImGui::SmallButton(showVarMonitor_ ? T("监视 ✓") : T("监视"))) showVarMonitor_ = !showVarMonitor_;
     ImGui::SameLine();
+    if (ImGui::SmallButton(showStats_ ? T("统计 ✓") : T("统计"))) showStats_ = !showStats_;
+    ImGui::SameLine();
     if (ImGui::SmallButton(T("复位"))) {
         previewZoom_ = 1.0f;
         previewPanX_ = 0.0f;
@@ -585,6 +595,7 @@ void Editor::DrawPreviewPanel() {
 
     ImVec2 imMin = ImGui::GetItemRectMin();
     ImVec2 afterImage = ImGui::GetCursorScreenPos();
+    if (showStats_) DrawStatsOverlay(imMin, imgSize);
 
     // 交互层：盖一层隐形的 InvisibleButton，用来区分「拖动＝平移」和「轻点＝选中」
     ImGui::SetCursorScreenPos(imMin);
@@ -2680,7 +2691,14 @@ void Editor::CollectTextChars(std::string& out) const {
            "素材导入图片刷新目录也可以电脑上把文件直接丢进这刷新即可还没有点上面"
            "或用系统文件管理器放进选中图片控件就把指给它代码里带文件名注释"
            "多选加选取消批量复制删除绑定选一个变量还空逐条点谁场景改名当前工程共"
-           "个新建空白至少保留一个切换进撤销栈按错撤销即可顶层节点";
+           "个新建空白至少保留一个切换进撤销栈按错撤销即可顶层节点"
+           // 模板 / 性能统计
+           "模板登录框设置页工具栏消息弹窗账号手机号邮箱密码请输记住我取消"
+           "通用开机自启自动更新音量画面亮度分辨率垂直同步应用关闭帮助确认"
+           "确定要删除这个场景吗后可以撤销未保存的改动会一起丢失说明文字骨架"
+           "点一下插到当前场景之后当普通节点改无标题栏一排按钮贴顶整体拖动插完"
+           "统计帧率最大嵌套容器嵌套偏深建议拆成组层控件数量"
+           "自动声明个控件需要状态变量已绑定的直接复用未按类型命名";
 }
 
 void Editor::NotifyFontChanged(const char* msg) {
@@ -3564,4 +3582,238 @@ void Editor::DrawAssetsPopup() {
         ImGui::TextDisabled("选中预览里的图片控件，就能把素材指给它；导出时代码里会带素材文件名注释");
     }
     ImGui::End();
+}
+
+// ============================ 界面模板 ============================
+// 模板就是预先搭好的一棵节点树，全部用已有控件，导出的代码和手搭的没有区别。
+void Editor::AddTemplate(int which) {
+    PushUndo();
+
+    auto mk = [&](int type, const std::string& label) {
+        Node n;
+        n.id = nextId_++;
+        n.type = type;
+        n.label = label;
+        return n;
+    };
+    // 位置错开，连着加几个模板也不会完全重叠
+    float bx = 40.0f + (float)((int)roots_.size() % 4) * 28.0f;
+    float by = 40.0f + (float)((int)roots_.size() % 4) * 28.0f;
+
+    Node win = mk(NODE_WINDOW, "窗口");
+    win.noCollapse = true;
+    win.noResize = true;
+
+    if (which == 0) {
+        // ---- 登录框 ----
+        win.label = "登录";
+        win.width = 320.0f;
+        win.height = 268.0f;
+        win.children.push_back(mk(NODE_TEXT, "账号"));
+        Node u = mk(NODE_INPUTTEXT_HINT, "");
+        u.extra = "手机号 / 邮箱";
+        u.width = 280.0f;
+        u.height = 30.0f;
+        win.children.push_back(u);
+        win.children.push_back(mk(NODE_TEXT, "密码"));
+        Node pw = mk(NODE_INPUTTEXT_HINT, "");
+        pw.extra = "请输入密码";
+        pw.width = 280.0f;
+        pw.height = 30.0f;
+        win.children.push_back(pw);
+        win.children.push_back(mk(NODE_SPACING, ""));
+        win.children.push_back(mk(NODE_CHECKBOX, "记住我"));
+        win.children.push_back(mk(NODE_SPACING, ""));
+        Node ok = mk(NODE_BUTTON, "登录");
+        ok.width = 150.0f;
+        ok.height = 34.0f;
+        win.children.push_back(ok);
+        win.children.push_back(mk(NODE_SAME_LINE, ""));
+        Node cancel = mk(NODE_BUTTON, "取消");
+        cancel.width = 110.0f;
+        cancel.height = 34.0f;
+        win.children.push_back(cancel);
+
+    } else if (which == 1) {
+        // ---- 设置页：标签页 + 各类开关 ----
+        win.label = "设置";
+        win.width = 360.0f;
+        win.height = 300.0f;
+
+        Node tabs = mk(NODE_TABBAR, "标签页");
+        tabs.label = "";
+
+        Node t1 = mk(NODE_GROUP, "通用");
+        t1.children.push_back(mk(NODE_CHECKBOX, "开机自启"));
+        t1.children.push_back(mk(NODE_CHECKBOX, "自动更新"));
+        Node vol = mk(NODE_SLIDER, "音量");
+        vol.sliderMin = 0.0f;
+        vol.sliderMax = 100.0f;
+        vol.sliderValue = 70.0f;
+        t1.children.push_back(vol);
+
+        Node t2 = mk(NODE_GROUP, "画面");
+        Node bri = mk(NODE_SLIDER, "亮度");
+        bri.sliderMin = 0.0f;
+        bri.sliderMax = 100.0f;
+        bri.sliderValue = 55.0f;
+        t2.children.push_back(bri);
+        Node res = mk(NODE_COMBO, "分辨率");
+        res.comboItems = "1280×720,1920×1080,2560×1440";
+        t2.children.push_back(res);
+        t2.children.push_back(mk(NODE_CHECKBOX, "垂直同步"));
+
+        tabs.children.push_back(t1);
+        tabs.children.push_back(t2);
+        win.children.push_back(tabs);
+
+        win.children.push_back(mk(NODE_SEPARATOR, ""));
+        Node apply = mk(NODE_BUTTON, "应用");
+        apply.width = 130.0f;
+        apply.height = 34.0f;
+        win.children.push_back(apply);
+        win.children.push_back(mk(NODE_SAME_LINE, ""));
+        Node closeB = mk(NODE_BUTTON, "关闭");
+        closeB.width = 100.0f;
+        closeB.height = 34.0f;
+        win.children.push_back(closeB);
+
+    } else if (which == 2) {
+        // ---- 顶部工具栏：无标题栏窗口，一排按钮 ----
+        win.label = "工具栏";
+        win.noTitleBar = true;
+        win.autoResize = true;
+        win.width = 440.0f;
+        win.height = 56.0f;
+        win.posX = 0.0f;
+        win.posY = 0.0f;
+        const char* items[5] = {"新建", "打开", "保存", "撤销", "帮助"};
+        for (int i = 0; i < 5; ++i) {
+            Node b = mk(NODE_BUTTON, items[i]);
+            b.width = 74.0f;
+            b.height = 34.0f;
+            win.children.push_back(b);
+            if (i < 4) win.children.push_back(mk(NODE_SAME_LINE, ""));
+        }
+
+    } else {
+        // ---- 消息弹窗 ----
+        win.label = "确认";
+        win.width = 380.0f;
+        win.height = 180.0f;
+        Node msg = mk(NODE_TEXTWRAP, "确定要删除这个场景吗？删除后可以撤销，但未保存的改动会一起丢失。");
+        win.children.push_back(msg);
+        win.children.push_back(mk(NODE_SEPARATOR, ""));
+        Node yes = mk(NODE_BUTTON, "确定");
+        yes.width = 130.0f;
+        yes.height = 34.0f;
+        win.children.push_back(yes);
+        win.children.push_back(mk(NODE_SAME_LINE, ""));
+        Node no = mk(NODE_BUTTON, "取消");
+        no.width = 110.0f;
+        no.height = 34.0f;
+        win.children.push_back(no);
+    }
+
+    win.posX = SnapValue(bx);
+    win.posY = SnapValue(by);
+    int newId = win.id;
+    roots_.push_back(win);
+    SelectNode(newId);
+    TouchProject();
+    status_ = std::string("已插入模板：") + win.label;
+    statusTime_ = 2.0f;
+}
+
+void Editor::DrawTemplatePopup() {
+    if (!showTemplates_) return;
+    ImGuiIO& io = ImGui::GetIO();
+    float w = io.DisplaySize.x * 0.5f;
+    if (w > 430.0f) w = 430.0f;
+    ImGui::SetNextWindowSize(ImVec2(w, 0), ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.45f),
+                            ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    bool open = true;
+    ImGui::Begin(T("模板"), &open, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
+    if (!open) { showTemplates_ = false; ImGui::End(); return; }
+
+    ImGui::TextDisabled("点一下插到当前场景，之后当普通节点改");
+    ImGui::Separator();
+
+    struct Tpl { const char* name; const char* desc; };
+    static const Tpl tpls[4] = {
+        {"登录框", "账号 / 密码输入 + 记住我 + 登录取消"},
+        {"设置页", "标签页骨架：通用 / 画面 + 应用按钮"},
+        {"工具栏", "无标题栏窗口，一排按钮贴顶"},
+        {"消息弹窗", "说明文字 + 确定取消"},
+    };
+    float full = ImGui::GetContentRegionAvail().x;
+    for (int i = 0; i < 4; ++i) {
+        ImGui::PushID(i + 900);
+        if (ImGui::Button(tpls[i].name, ImVec2(full, ImGui::GetFrameHeight() * 1.25f))) {
+            AddTemplate(i);
+            showTemplates_ = false;
+        }
+        ImGui::TextDisabled("   %s", tpls[i].desc);
+        ImGui::PopID();
+    }
+    ImGui::Separator();
+    ImGui::TextDisabled("模板都在当前场景里，插完可以整体拖动");
+    ImGui::End();
+}
+
+// ============================ 性能统计 ============================
+void Editor::CountStats(const std::vector<Node>& list, int depth,
+                        int* nodes, int* containers, int* maxDepth) const {
+    for (size_t i = 0; i < list.size(); ++i) {
+        const Node& n = list[i];
+        (*nodes)++;
+        if (kNodeTypes[n.type].container) (*containers)++;
+        if (depth > *maxDepth) *maxDepth = depth;
+        CountStats(n.children, depth + 1, nodes, containers, maxDepth);
+    }
+}
+
+void Editor::DrawStatsOverlay(ImVec2 imMin, ImVec2 imSize) {
+    int nodes = 0, containers = 0, maxDepth = 0;
+    CountStats(roots_, 1, &nodes, &containers, &maxDepth);
+    // 树里头单独统计一次，看的是「有多少个末端控件」
+    int leafs = nodes - containers;
+
+    char l1[96], l2[64], l3[80];
+    std::snprintf(l1, sizeof(l1), "%s %d  %s %d", T("控件"), nodes, T("容器"), containers);
+    std::snprintf(l2, sizeof(l2), "%s %.1f", T("帧率"), ImGui::GetIO().Framerate);
+    std::snprintf(l3, sizeof(l3), "%s %d", T("最大嵌套"), maxDepth);
+    bool deep = maxDepth >= 5;
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 t1 = ImGui::CalcTextSize(l1);
+    ImVec2 t2 = ImGui::CalcTextSize(l2);
+    ImVec2 t3 = ImGui::CalcTextSize(l3);
+    ImVec2 t4 = ImGui::CalcTextSize("嵌套偏深，建议拆成组");
+    float pad = 8.0f;
+    float lh = ImGui::GetTextLineHeight() + 3.0f;
+    float wmax = std::max(std::max(t1.x, t2.x), std::max(t3.x, deep ? t4.x : 0.0f));
+    float bw = wmax + pad * 2.0f;
+    float bh = lh * (deep ? 4.0f : 3.0f) + pad * 1.4f;
+
+    ImVec2 p(imMin.x + imSize.x - bw - 8.0f, imMin.y + 8.0f);
+    if (p.x < imMin.x + 4.0f) p.x = imMin.x + 4.0f;
+
+    dl->AddRectFilled(p, ImVec2(p.x + bw, p.y + bh), IM_COL32(12, 14, 18, 190), 6.0f);
+    dl->AddRect(p, ImVec2(p.x + bw, p.y + bh), IM_COL32(90, 110, 140, 160), 6.0f);
+
+    ImU32 cText = IM_COL32(230, 236, 245, 255);
+    ImU32 cDim = IM_COL32(150, 200, 175, 255);
+    float y = p.y + pad * 0.7f;
+    dl->AddText(ImVec2(p.x + pad, y), cText, l1);
+    y += lh;
+    dl->AddText(ImVec2(p.x + pad, y), cDim, l2);
+    y += lh;
+    dl->AddText(ImVec2(p.x + pad, y), deep ? IM_COL32(240, 176, 60, 255) : cText, l3);
+    if (deep) {
+        y += lh;
+        dl->AddText(ImVec2(p.x + pad, y), IM_COL32(240, 176, 60, 255), "嵌套偏深，建议拆成组");
+    }
+    (void)leafs;
 }

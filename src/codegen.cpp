@@ -119,6 +119,37 @@ int KindOf(int type) {
     }
 }
 
+// 自动声明的变量按控件类型给前缀，导出后一眼能看出这个 bool 是哪个复选框
+const char* TypePrefix(int type) {
+    switch (type) {
+        case NODE_WINDOW:          return "win_";
+        case NODE_BUTTON:          return "btn_";
+        case NODE_CHECKBOX:        return "chk_";
+        case NODE_CHECKBOX_FLAGS:  return "flags_";
+        case NODE_SELECTABLE:      return "sel_";
+        case NODE_MENU_ITEM:       return "item_";
+        case NODE_SLIDER:          return "sld_";
+        case NODE_SLIDERINT:       return "sldi_";
+        case NODE_SLIDER_ANGLE:    return "ang_";
+        case NODE_DRAGFLOAT:       return "drag_";
+        case NODE_DRAGINT:         return "dragi_";
+        case NODE_INPUTINT:        return "int_";
+        case NODE_INPUTFLOAT:      return "flt_";
+        case NODE_PROGRESSBAR:     return "prog_";
+        case NODE_INPUTTEXT:       return "txt_";
+        case NODE_INPUTTEXT_ML:    return "ml_";
+        case NODE_INPUTTEXT_HINT:  return "hint_";
+        case NODE_COMBO:           return "combo_";
+        case NODE_LISTBOX:         return "list_";
+        case NODE_RADIO:           return "radio_";
+        case NODE_COLOREDIT3:      return "col_";
+        case NODE_NUM2:            return "vec2_";
+        case NODE_NUM3:            return "vec3_";
+        case NODE_NUM4:            return "vec4_";
+        default:                   return "var_";
+    }
+}
+
 const VarDecl* FindDecl(const std::vector<VarDecl>* decls, const std::string& name) {
     if (!decls || name.empty()) return nullptr;
     for (size_t i = 0; i < decls->size(); ++i) {
@@ -170,7 +201,7 @@ void CollectVars(const std::vector<Node>& list, std::vector<Var>& out, int* coun
                 base = "winOpen_" + std::to_string(n.id);
             } else {
                 base = Sanitize(n.varName);
-                if (base.empty()) base = "var_" + std::to_string(n.id);
+                if (base.empty()) base = TypePrefix(n.type) + std::to_string(n.id);
             }
             std::string name = base;
             bool dup = true;
@@ -384,6 +415,8 @@ void EmitNode(std::string& out, const Node& n, int indent, const std::vector<Var
 
         case NODE_INPUTTEXT: {
             std::string name = VarNameOf(vars, n);
+            if (n.width > 60.0f)
+                out += p + "ImGui::SetNextItemWidth(" + Num(n.width) + "f);\n";
             out += p + "ImGui::InputText(\"" + labelId + "\", " + sr + name + ", IM_ARRAYSIZE(" +
                    sr + name + "));\n";
             break;
@@ -684,6 +717,8 @@ void EmitNode(std::string& out, const Node& n, int indent, const std::vector<Var
 
         case NODE_INPUTTEXT_HINT: {
             std::string hint = n.extra.empty() ? "请输入…" : n.extra;
+            if (n.width > 60.0f)
+                out += p + "ImGui::SetNextItemWidth(" + Num(n.width) + "f);\n";
             out += p + "ImGui::InputTextWithHint(\"" + labelId + "\", \"" + Esc(hint) + "\", " +
                    sr + VarNameOf(vars, n) + ", IM_ARRAYSIZE(" + sr + VarNameOf(vars, n) + "));\n";
             break;
@@ -837,7 +872,19 @@ std::string BuildDemoMain() {
 }  // namespace
 
 // ------------------------- 导出前自检 -------------------------
-std::vector<std::string> Validate(const std::vector<Node>& roots) {
+// 需要保存状态的控件个数（导出时会自动声明成结构体成员）
+int StateVarCount(const std::vector<Node>& roots) {
+    int n = 0;
+    for (size_t i = 0; i < roots.size(); ++i) {
+        const Node& x = roots[i];
+        if (KindOf(x.type) != VK_NONE || (x.type == NODE_WINDOW && x.closable)) n++;
+        n += StateVarCount(x.children);
+    }
+    return n;
+}
+
+std::vector<std::string> Validate(const std::vector<Node>& roots,
+                                  const std::vector<VarDecl>* decls) {
     std::vector<std::string> issues;
     if (roots.empty()) {
         issues.push_back("画布是空的，导出的代码不会绘制任何内容。");
@@ -859,7 +906,9 @@ std::vector<std::string> Validate(const std::vector<Node>& roots) {
     for (size_t i = 0; i < all.size(); ++i) {
         const Node& n = *all[i];
         if (n.label.empty() && KindOf(n.type) == VK_NONE && n.type != NODE_SEPARATOR &&
-            n.type != NODE_SPACING && n.type != NODE_SAME_LINE) {
+            n.type != NODE_SPACING && n.type != NODE_SAME_LINE &&
+            // 这两个容器的 label 不画出来（标签页名 / 菜单名在子节点上）
+            n.type != NODE_TABBAR && n.type != NODE_MENU_BAR) {
             issues.push_back(std::string("「") + kNodeTypes[n.type].name + "」的标签为空。");
         }
         if (n.type == NODE_SLIDER && n.sliderMin >= n.sliderMax) {
@@ -868,9 +917,26 @@ std::vector<std::string> Validate(const std::vector<Node>& roots) {
         if (n.type == NODE_COMBO && SplitItems(n).size() < 2) {
             issues.push_back("下拉框「" + n.label + "」至少需要 2 个选项。");
         }
+        if (!n.bindVarName.empty()) {
+            const VarDecl* d = FindDecl(decls, n.bindVarName);
+            if (!d) {
+                issues.push_back("「" + (n.label.empty() ? n.bindVarName : n.label) +
+                                 "」绑定的变量 " + n.bindVarName +
+                                 " 不在变量表里，导出时会自动补一个同类型变量。");
+            } else {
+                int want = KindOf(n.type);
+                int got = KindFromDecl(d->kind);
+                if (want != VK_NONE && !(want == got) &&
+                    !((want == VK_INT || want == VK_FLOAT) && (got == VK_INT || got == VK_FLOAT)) &&
+                    !(n.type == NODE_WINDOW && got == VK_BOOL)) {
+                    issues.push_back("「" + (n.label.empty() ? n.bindVarName : n.label) +
+                                     "」控件类型和变量 " + n.bindVarName + " 的类型不匹配。");
+                }
+            }
+        }
         if (KindOf(n.type) != VK_NONE) {
             std::string base = Sanitize(n.varName);
-            if (base.empty()) base = "var_" + std::to_string(n.id);
+            if (base.empty()) base = TypePrefix(n.type) + std::to_string(n.id);
             for (size_t k = 0; k < names.size(); ++k) {
                 if (names[k] == base) {
                     issues.push_back("变量名「" + base + "」重复，导出时会自动加后缀。");

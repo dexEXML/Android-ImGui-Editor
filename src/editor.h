@@ -2,6 +2,7 @@
 #pragma once
 
 #include "imgui.h"
+#include <cmath>
 #include <map>
 #include <string>
 #include <vector>
@@ -235,7 +236,9 @@ void ClearCustomFont();                                                // 清掉
 
 // ----------------------------- 代码生成 -----------------------------
 namespace codegen {
-std::vector<std::string> Validate(const std::vector<Node>& roots);
+int StateVarCount(const std::vector<Node>& roots);
+std::vector<std::string> Validate(const std::vector<Node>& roots,
+                                  const std::vector<VarDecl>* decls = nullptr);
 std::string Snippet(const std::vector<Node>& roots, const EditorStyle* st = nullptr,
                     const std::vector<VarDecl>* decls = nullptr);
 std::string FullDemo(const std::vector<Node>& roots, const EditorStyle* st = nullptr,
@@ -310,6 +313,11 @@ private:
     void DrawVarMonitor();         // 变量监视器（预览里看实时值）
     void DrawScenePopup();         // 场景管理（多页界面）
     void DrawAssetsPopup();        // 素材管理（assets 目录）
+    void DrawTemplatePopup();      // 常见界面模板（登录框 / 设置页 / 工具栏 / 弹窗）
+    void AddTemplate(int which);
+    void DrawStatsOverlay(ImVec2 imMin, ImVec2 imSize);   // 预览右上角性能统计
+    void CountStats(const std::vector<Node>& list, int depth,
+                    int* nodes, int* containers, int* maxDepth) const;
     void ScanAssets();
     void DeleteAsset(const std::string& name);
     int BindAssetToSelected(const std::string& name);
@@ -381,6 +389,8 @@ private:
     int activeScene_ = 0;
     bool showScenes_ = false;
     bool showAssets_ = false;
+    bool showTemplates_ = false;
+    bool showStats_ = false;
     std::vector<AssetInfo> assets_;
     std::map<std::string, AssetTex> texCache_;
     int nameEditWhat_ = 0;           // 名字编辑对象：0 = 变量，1 = 场景名
