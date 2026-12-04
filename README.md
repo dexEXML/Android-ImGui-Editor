@@ -28,7 +28,9 @@ A drag-and-drop visual editor for Dear ImGui running on Android, built with **ND
 ## 功能特性 / Features
 
 **中文**
-![中文界面](APP screenshot.jpg
+<p align="center">
+  <img src="APP screenshot.jpg" width="300" alt="APP screenshot"/>
+</p>
 - 原生 Dear ImGui 真实渲染预览，和最终运行效果一致（不是贴图模拟）
 - ImGui 原生组件支持：文本、按钮、滑块、拖拽数值、表格、树形、Tab、菜单、弹窗、颜色选择、图片组件等 50+ 种
 - 组件搜索面板，方便快速查找控件
