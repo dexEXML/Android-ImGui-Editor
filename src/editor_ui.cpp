@@ -2479,15 +2479,16 @@ void Editor::DrawCodeInputBar() {
     std::string live = JavaInputLive();
     codeText_ = live;
 
+    // Java 侧的可见代码框占了屏幕顶部 24%（高度），这里贴着它下沿放按钮，别叠上去
     float w = io.DisplaySize.x * 0.94f;
     if (w > 1600.0f) w = 1600.0f;
     if (w < 320.0f) w = 320.0f;
-    float h = io.DisplaySize.y * 0.30f;
-    if (h < 150.0f) h = 150.0f;
+    float top = io.DisplaySize.y * 0.245f;
 
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, 6.0f), ImGuiCond_Always,
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, top), ImGuiCond_Always,
                             ImVec2(0.5f, 0.0f));
-    ImGui::SetNextWindowSize(ImVec2(w, h));
+    float barH = ImGui::GetTextLineHeightWithSpacing() * 2.2f;
+    ImGui::SetNextWindowSize(ImVec2(w, barH));
     ImGui::SetNextWindowBgAlpha(0.97f);
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
                              ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoFocusOnAppearing |
@@ -2500,7 +2501,7 @@ void Editor::DrawCodeInputBar() {
     // 第一行：状态 + 完成/取消（按钮贴右上，手指好点）
     ImGui::TextColored(ImVec4(0.42f, 0.80f, 1.0f, 1.0f), "正在输入 C++ 代码");
     ImGui::SameLine(0, 12);
-    ImGui::TextDisabled("%d 行 · 回车换行 · 输入法上屏实时可见",
+    ImGui::TextDisabled("%d 行 · 回车换行 · 上面框里直接看",
                         (int)std::count(live.begin(), live.end(), '\n') + 1);
 
     float btnW = 84.0f;
@@ -2526,20 +2527,6 @@ void Editor::DrawCodeInputBar() {
         ImGui::End();
         return;
     }
-
-    // 第二行：代码本体（只读显示，滚动看末尾）
-    float ch = ImGui::GetContentRegionAvail().y;
-    if (ch < 60.0f) ch = 60.0f;
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.055f, 0.070f, 0.090f, 1.0f));
-    ImGui::BeginChild("##codepreview", ImVec2(-1, ch), true);
-    ImGui::TextUnformatted(live.c_str());
-    if (!live.empty()) {
-        // 停在最后一行，打字时能一直看到新内容
-        if (ImGui::GetScrollMaxY() > 0.0f)
-            ImGui::SetScrollY(ImGui::GetScrollMaxY());
-    }
-    ImGui::EndChild();
-    ImGui::PopStyleColor();
 
     ImGui::End();
 }

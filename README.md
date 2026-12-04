@@ -26,6 +26,10 @@ A drag-and-drop visual editor for Dear ImGui running on Android, built with **ND
 
 ---
 
+## v3.1 代码输入框可见（代理变形）
+- 同一个透明代理按模式换外形：改组件名时仍是 2×2 透明；进代码输入时变成屏幕顶部一条可见的深色等宽文本框（高 24% 屏），文字、光标、换行都看得见。
+- 键盘遮住下半屏，代码框固定在顶部；native 的「完成 / 取消」按钮条贴在它下沿，不再和它叠在一起。
+
 ## v3.0 代码输入换成普通文本键盘
 - 去掉 VISIBLE_PASSWORD（会被输入法当成「安全输入」，没有联想词、没有符号页），改为 TYPE_TEXT_VARIATION_NORMAL + MULTI_LINE + AUTO_CORRECT，和改组件名称用的是同一个键盘。
 

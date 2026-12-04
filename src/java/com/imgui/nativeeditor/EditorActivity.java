@@ -16,6 +16,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.os.Build;
 import android.net.Uri;
 import android.os.Bundle;
@@ -256,12 +257,62 @@ public class EditorActivity extends NativeActivity {
     // 之前做过整屏 EditText 覆盖层，部分 ROM 上输入法过一会儿就自己收起来了，
     // 这里回到跟「改组件名称」完全同一条通路：还是那颗 2×2 的透明 EditText，
     // 只把类型换成多行，文本由 native 的输入条实时读回显示，稳。
+    // 同一个代理，两种长相：
+    //  普通字段 → 2×2 透明、看不见（候选词贴着右上角）
+    //  代码输入 → 变成顶部一条可见的深色等宽文本框，边打边看（键盘遮不住它）
+    private int dp2px(float dp) {
+        return (int) (dp * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    private void layoutProxy(final boolean code) {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                if (proxy == null) return;
+                ViewGroup.LayoutParams anylp = proxy.getLayoutParams();
+                FrameLayout.LayoutParams lp = (anylp instanceof FrameLayout.LayoutParams)
+                        ? (FrameLayout.LayoutParams) anylp : new FrameLayout.LayoutParams(2, 2);
+                if (code) {
+                    int h = (int) (getResources().getDisplayMetrics().heightPixels * 0.24f);
+                    lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                    lp.height = h;
+                    lp.gravity = Gravity.TOP | Gravity.START;
+                    lp.leftMargin = dp2px(8);
+                    lp.rightMargin = dp2px(8);
+                    lp.topMargin = dp2px(8);
+                    proxy.setTextColor(0xFFE8E8EA);
+                    proxy.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13.0f);
+                    proxy.setTypeface(Typeface.MONOSPACE);
+                    proxy.setBackgroundColor(0xF21A1D23);
+                    proxy.setPadding(dp2px(16), dp2px(12), dp2px(16), dp2px(12));
+                    proxy.setGravity(Gravity.TOP | Gravity.START);
+                    proxy.setCursorVisible(true);
+                } else {
+                    lp.width = 2;
+                    lp.height = 2;
+                    lp.gravity = Gravity.TOP | Gravity.END;
+                    lp.leftMargin = 0;
+                    lp.rightMargin = 4;
+                    lp.topMargin = 4;
+                    proxy.setTextColor(Color.TRANSPARENT);
+                    proxy.setTextSize(1.0f);
+                    proxy.setTypeface(Typeface.DEFAULT);
+                    proxy.setBackgroundColor(Color.TRANSPARENT);
+                    proxy.setPadding(0, 0, 0, 0);
+                    proxy.setGravity(Gravity.TOP | Gravity.START);
+                    proxy.setCursorVisible(false);
+                }
+                proxy.setLayoutParams(lp);
+            }
+        });
+    }
+
     public void bridgeOpenCode(final String initial) {
         runOnUiThread(new Runnable() {
             public void run() {
                 if (!ready) return;
                 wantCommit = false;
                 codeMode = true;
+                layoutProxy(true);
                 proxy.setSingleLine(false);
                 // 多行不要 ACTION_DONE，否则回车被吞成「提交」
                 proxy.setImeOptions(EditorInfo.IME_ACTION_NONE
@@ -290,6 +341,7 @@ public class EditorActivity extends NativeActivity {
             public void run() {
                 if (!ready) return;
                 codeMode = false;
+                layoutProxy(false);
                 proxy.setSingleLine(true);
                 proxy.setImeOptions(EditorInfo.IME_ACTION_DONE
                         | EditorInfo.IME_FLAG_NO_EXTRACT_UI
