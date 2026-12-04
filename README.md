@@ -1,6 +1,10 @@
 # Android ImGui Visual Editor
 
 <p align="center">
+  <img src="docs/icon.png" width="120" alt="icon"/>
+</p>
+
+<p align="center">
   <b>在手机上拖拽搭建 Dear ImGui 界面，一键导出 C++ 代码。</b><br/>
   <b>Build Dear ImGui UIs by drag &amp; drop on your phone. Export runnable C++ in one click.</b>
 </p>
