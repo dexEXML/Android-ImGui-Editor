@@ -362,6 +362,7 @@ void Editor::ShutdownGL() {
 void Editor::SetPreviewSize(int w, int h) {
     wantPreviewW_ = w;
     wantPreviewH_ = h;
+    previewDirty_ = true;
 }
 
 void Editor::EnsurePreviewTarget(int w, int h) {
@@ -406,6 +407,16 @@ void Editor::EnsurePreviewTarget(int w, int h) {
 
 // ============================ 预览渲染（真实 ImGui）============================
 void Editor::RenderPreviewPass(float dt) {
+    // 脏标记 + 降频：编辑态静态画面 4fps 心跳就够（顺带刷新悬停），
+    // 有改动立即重画；试玩态限到 30fps，手指在控件上时才需要连续帧
+    {
+        double nowMs = ImGui::GetTime() * 1000.0;
+        double interval = playMode_ ? 33.0 : 250.0;
+        if (!previewDirty_ && (nowMs - previewLastMs_) < interval) return;
+        previewDirty_ = false;
+        previewLastMs_ = nowMs;
+    }
+
     EnsurePreviewTarget(wantPreviewW_ > 0 ? wantPreviewW_ : 640,
                         wantPreviewH_ > 0 ? wantPreviewH_ : 400);
     if (!previewCtx_ || !previewFbo_) return;
@@ -1184,6 +1195,117 @@ void Editor::ApplyPreviewStyle() {
     c[ImGuiCol_TabSelected] = style_.accent;
 
     ImGui::SetCurrentContext(cur);
+}
+
+// ============================ 主题预设 ============================
+// 内置五套：预设只改 style_，改完统一走 ApplyPreviewStyle，和手动调色完全同一条路径
+static EditorStyle MakePreset(int idx) {
+    EditorStyle s;
+    switch (idx) {
+        case 1:   // 浅色
+            s.windowBg = ImVec4(0.94f, 0.94f, 0.95f, 1.0f);
+            s.childBg = ImVec4(0.88f, 0.89f, 0.91f, 1.0f);
+            s.text = ImVec4(0.12f, 0.13f, 0.16f, 1.0f);
+            s.border = ImVec4(0.68f, 0.70f, 0.74f, 1.0f);
+            s.accent = ImVec4(0.16f, 0.45f, 0.86f, 1.0f);
+            break;
+        case 2:   // 经典 ImGui
+            s.windowRounding = 0.0f;
+            s.frameRounding = 0.0f;
+            s.childRounding = 0.0f;
+            s.tabRounding = 0.0f;
+            s.popupRounding = 0.0f;
+            s.windowBg = ImVec4(0.06f, 0.06f, 0.06f, 0.94f);
+            s.childBg = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
+            s.text = ImVec4(1.00f, 1.00f, 1.00f, 1.0f);
+            s.border = ImVec4(0.50f, 0.50f, 0.50f, 0.50f);
+            s.accent = ImVec4(0.26f, 0.59f, 0.98f, 1.0f);
+            break;
+        case 3:   // 圆润
+            s.windowRounding = 10.0f;
+            s.frameRounding = 10.0f;
+            s.childRounding = 8.0f;
+            s.tabRounding = 9.0f;
+            s.popupRounding = 10.0f;
+            s.itemSpacingX = 10.0f;
+            s.itemSpacingY = 9.0f;
+            s.windowPaddingX = 12.0f;
+            s.windowPaddingY = 12.0f;
+            s.windowBg = ImVec4(0.11f, 0.10f, 0.14f, 1.0f);
+            s.childBg = ImVec4(0.16f, 0.15f, 0.20f, 1.0f);
+            s.text = ImVec4(0.94f, 0.93f, 0.98f, 1.0f);
+            s.border = ImVec4(0.33f, 0.30f, 0.42f, 1.0f);
+            s.accent = ImVec4(0.55f, 0.42f, 0.95f, 1.0f);
+            break;
+        case 4:   // 高对比
+            s.windowRounding = 2.0f;
+            s.frameRounding = 2.0f;
+            s.childRounding = 2.0f;
+            s.tabRounding = 2.0f;
+            s.popupRounding = 2.0f;
+            s.windowBg = ImVec4(0.00f, 0.00f, 0.00f, 1.0f);
+            s.childBg = ImVec4(0.08f, 0.08f, 0.08f, 1.0f);
+            s.text = ImVec4(1.00f, 1.00f, 1.00f, 1.0f);
+            s.border = ImVec4(1.00f, 1.00f, 1.00f, 0.90f);
+            s.accent = ImVec4(1.00f, 0.78f, 0.20f, 1.0f);
+            break;
+        default:  // 深色（默认）
+            break;
+    }
+    return s;
+}
+
+void Editor::ApplyThemePreset(int idx) {
+    if (idx < 0 || idx > 4) return;
+    style_ = MakePreset(idx);
+    ApplyPreviewStyle();
+    TouchProject();
+}
+
+void Editor::SaveThemes() {
+    if (workDir_.empty()) return;
+    std::string path = workDir_ + "/themes.txt";
+    std::ofstream f(path.c_str(), std::ios::trunc);
+    if (!f) return;
+    for (int i = 0; i < 3; ++i) {
+        if (!themeSet_[i]) continue;
+        const EditorStyle& s = themes_[i];
+        f << "theme " << i << " "
+          << s.windowRounding << " " << s.frameRounding << " " << s.childRounding << " "
+          << s.tabRounding << " " << s.popupRounding << " "
+          << s.itemSpacingX << " " << s.itemSpacingY << " "
+          << s.windowPaddingX << " " << s.windowPaddingY << "\n";
+        f << "col " << s.windowBg.x << " " << s.windowBg.y << " " << s.windowBg.z << " " << s.windowBg.w << " "
+          << s.childBg.x << " " << s.childBg.y << " " << s.childBg.z << " " << s.childBg.w << " "
+          << s.text.x << " " << s.text.y << " " << s.text.z << " " << s.text.w << " "
+          << s.border.x << " " << s.border.y << " " << s.border.z << " " << s.border.w << " "
+          << s.accent.x << " " << s.accent.y << " " << s.accent.z << " " << s.accent.w << "\n";
+    }
+}
+
+void Editor::LoadThemes() {
+    if (workDir_.empty()) return;
+    std::string path = workDir_ + "/themes.txt";
+    std::ifstream f(path.c_str());
+    if (!f) return;
+    std::string tag;
+    while (f >> tag) {
+        if (tag != "theme") break;
+        int i = 0;
+        if (!(f >> i) || i < 0 || i > 2) break;
+        EditorStyle s;
+        if (!(f >> s.windowRounding >> s.frameRounding >> s.childRounding >> s.tabRounding
+                >> s.popupRounding >> s.itemSpacingX >> s.itemSpacingY
+                >> s.windowPaddingX >> s.windowPaddingY)) break;
+        std::string tag2;
+        if (!(f >> tag2) || tag2 != "col") break;
+        float* q = &s.windowBg.x;
+        bool ok = true;
+        for (int k = 0; k < 20; ++k) if (!(f >> q[k])) { ok = false; break; }
+        if (!ok) break;
+        themes_[i] = s;
+        themeSet_[i] = true;
+    }
 }
 
 // ============================ 项目 ============================

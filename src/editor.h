@@ -270,6 +270,11 @@ private:
     void DrawExportPopup();
     void DrawVirtualKeyboard();
     void DrawStylePopup();
+    void ApplyThemePreset(int idx);    // 0..4 内置主题
+    void SaveThemes();                 // 存三个自定义槽
+    void LoadThemes();
+    EditorStyle themes_[3];
+    bool themeSet_[3] = {false, false, false};
     void ApplyPreviewStyle();
     void DrawImportPopup();
     void DrawVarsPopup();          // 变量表
@@ -306,7 +311,7 @@ private:
     void DoRedo();
 
     Node* Selected();
-    void TouchProject() { dirty_ = true; }
+    void TouchProject() { dirty_ = true; previewDirty_ = true; }
 
     // ---- 状态 ----
     std::vector<Node> roots_;
@@ -333,6 +338,9 @@ private:
 
     // 预览目标
     ImGuiContext* previewCtx_ = nullptr;
+    // 脏标记 + 降频：静态场景不重画预览，省电也不烫手
+    bool previewDirty_ = true;
+    double previewLastMs_ = 0.0;
     unsigned int previewFbo_ = 0;
     unsigned int previewTex_ = 0;
     int previewW_ = 0;

@@ -565,9 +565,14 @@ void Editor::DrawPreviewPanel() {
 
     // 预览里鼠标位置（换算回预览坐标系）
     if (hovered) {
-        previewMouse_ = ImVec2((io.MousePos.x - imMin.x) / scale, (io.MousePos.y - imMin.y) / scale);
-    } else {
+        ImVec2 mp = ImVec2((io.MousePos.x - imMin.x) / scale, (io.MousePos.y - imMin.y) / scale);
+        if (mp.x != previewMouse_.x || mp.y != previewMouse_.y) {
+            previewMouse_ = mp;
+            previewDirty_ = true;     // 悬停高亮要跟着手指走
+        }
+    } else if (previewMouse_.x > -1000000.0f) {
         previewMouse_ = ImVec2(-1000000.0f, -1000000.0f);
+        previewDirty_ = true;
     }
     previewMouseDown_ = active && ImGui::IsMouseDown(0) && !s_panning;
 
@@ -1179,6 +1184,7 @@ Node* Editor::Selected() { return FindNode(roots_, selectedId_); }
 
 void Editor::SelectNode(int id) {
     selectedId_ = id;
+    previewDirty_ = true;
     bufOwner_ = -1;  // 触发一次属性缓冲刷新
 }
 
@@ -2264,7 +2270,10 @@ void Editor::CollectTextChars(std::string& out) const {
            "绑定了变量的控件导出时用变量名和这里的初值多个控件可共用一个变量"
            "点上面按钮加一个或者到属性面板里已删除变量名更新字母数字下划线"
            "未选中层级点一行即选中容器点三角展开场景为空先去加一个"
-           "试玩时操作控件值会跟着变";
+           "试玩时操作控件值会跟着变"
+           // 主题预设 / 样式槽
+           "主题预设深色浅色经典圆润高对比我的样式存工程目录换机不带槽空已存样式"
+           "恢复默认";
 }
 
 void Editor::NotifyFontChanged(const char* msg) {
@@ -2357,6 +2366,45 @@ void Editor::DrawStylePopup() {
 
     bool changed = false;
 
+    // —— 预设：一键换整套风格，再往下细调 ——
+    static bool themesLoaded = false;
+    if (!themesLoaded) { themesLoaded = true; LoadThemes(); }
+
+    ImGui::TextColored(ImVec4(0.55f, 0.72f, 0.95f, 1.0f), "主题预设");
+    {
+        const char* names[5] = {"深色", "浅色", "经典", "圆润", "高对比"};
+        float pw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 2.0f) / 2.6f;
+        for (int i = 0; i < 5; ++i) {
+            if (i % 3 != 0) ImGui::SameLine();
+            if (ImGui::Button(names[i], ImVec2(pw, 0))) ApplyThemePreset(i);
+        }
+    }
+
+    ImGui::Spacing();
+    ImGui::TextDisabled("我的样式（存在工程目录，换机不带）");
+    for (int i = 0; i < 3; ++i) {
+        ImGui::PushID(700 + i);
+        std::string lbl = "槽 " + std::to_string(i + 1) + (themeSet_[i] ? "" : " · 空");
+        ImGui::BeginDisabled(!themeSet_[i]);
+        if (ImGui::Button(lbl.c_str(), ImVec2(150, 0))) {
+            style_ = themes_[i];
+            ApplyPreviewStyle();
+            TouchProject();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::SmallButton("存入")) {
+            themes_[i] = style_;
+            themeSet_[i] = true;
+            SaveThemes();
+            status_ = "已存入样式槽 " + std::to_string(i + 1);
+            statusTime_ = 1.6f;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("把当前样式存进这个槽");
+        ImGui::PopID();
+    }
+
+    ImGui::Separator();
     ImGui::TextColored(ImVec4(0.55f, 0.72f, 0.95f, 1.0f), "圆角");
     ImGui::SetNextItemWidth(-1);
     changed |= ImGui::SliderFloat("##wr", &style_.windowRounding, 0.0f, 14.0f, "窗口圆角 %.1f");
@@ -2394,11 +2442,7 @@ void Editor::DrawStylePopup() {
     }
 
     ImGui::Separator();
-    if (ImGui::Button("恢复默认值", ImVec2(-1, 0))) {
-        style_ = EditorStyle();
-        ApplyPreviewStyle();
-        TouchProject();
-    }
+    if (ImGui::Button("恢复默认（深色）", ImVec2(-1, 0))) ApplyThemePreset(0);
     ImGui::TextDisabled("导出的 C++ 里会带上这些值（只初始化一次）");
 
     ImGui::End();
