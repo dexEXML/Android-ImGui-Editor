@@ -267,10 +267,12 @@ public class EditorActivity extends NativeActivity {
                 proxy.setImeOptions(EditorInfo.IME_ACTION_NONE
                         | EditorInfo.IME_FLAG_NO_EXTRACT_UI
                         | EditorInfo.IME_FLAG_NO_FULLSCREEN);
+                // 别用 VISIBLE_PASSWORD：输入法会切到「安全输入」，没有联想词也没有符号页。
+                // 走普通文本 + 多行 + 自动纠错，跟改组件名称时是同一个键盘，联想和符号都在。
                 proxy.setInputType(InputType.TYPE_CLASS_TEXT
                         | InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                        | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                        | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+                        | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+                        | InputType.TYPE_TEXT_VARIATION_NORMAL);
                 live = initial == null ? "" : initial;
                 proxy.setText(live);
                 try {

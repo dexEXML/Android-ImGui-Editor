@@ -194,13 +194,13 @@ fi
 if [ -f "$RESZIP" ]; then
     "$AAPT2" link -o "$APKDIR/base.apk" \
         --manifest "$PKGMAN" \
-        --version-code 19 --version-name 2.9 \
+        --version-code 20 --version-name 3.0 \
         -I "$ANDROID_JAR" \
         "$RESZIP" || die "链接 APK 失败"
 else
     "$AAPT2" link -o "$APKDIR/base.apk" \
         --manifest "$PKGMAN" \
-        --version-code 19 --version-name 2.9 \
+        --version-code 20 --version-name 3.0 \
         -I "$ANDROID_JAR" || die "链接 APK 失败"
 fi
 

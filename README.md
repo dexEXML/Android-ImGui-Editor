@@ -26,6 +26,9 @@ A drag-and-drop visual editor for Dear ImGui running on Android, built with **ND
 
 ---
 
+## v3.0 代码输入换成普通文本键盘
+- 去掉 VISIBLE_PASSWORD（会被输入法当成「安全输入」，没有联想词、没有符号页），改为 TYPE_TEXT_VARIATION_NORMAL + MULTI_LINE + AUTO_CORRECT，和改组件名称用的是同一个键盘。
+
 ## v2.9 代码输入改成「和改组件名同一条通路」
 - 去掉整屏 EditText 覆盖层（部分 ROM 上输入法会自己收掉）：代码输入复用那颗透明代理，只把 inputType 切成多行、回车=换行。
 - 文本显示在顶部代码输入条里（多行、只读、自动跟到最后一行），带「完成 / 取消」，取消回到编辑前的版本。
