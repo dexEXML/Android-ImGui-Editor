@@ -159,6 +159,21 @@ const char* kNodeNamesEn[NODE_TYPE_COUNT] = {
 };
 }  // namespace
 
+// 把词表里中英两份文案全拼起来：字体图集按它烘字形，新词条不用手工补白名单
+std::string AllUiChars() {
+    std::string out;
+    for (size_t i = 0; i < sizeof(kTable) / sizeof(kTable[0]); ++i) {
+        out += kTable[i].zh;
+        out += kTable[i].en;
+    }
+    for (int t = 0; t < NODE_TYPE_COUNT; ++t) {
+        out += kNodeTypes[t].name;
+        out += kNodeTypes[t].api;
+        out += kNodeNamesEn[t];
+    }
+    return out;
+}
+
 const char* T(const char* zh) {
     if (!zh) return "";
     if (!g_en) return zh;

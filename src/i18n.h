@@ -7,3 +7,5 @@ void SetUiEnglish(bool en);
 bool UiEnglish();
 const char* T(const char* zh);            // 中文 → 当前语言
 const char* NodeName(int nodeType);       // 节点类型显示名（随语言切换）
+#include <string>
+std::string AllUiChars();                 // 词表 + 节点名的全部字符（字体图集用）

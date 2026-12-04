@@ -366,6 +366,42 @@ void CollectComposites(const std::vector<Node>& list, std::vector<const Node*>& 
     }
 }
 
+// 把节点绑定的交互动作翻成代码。写不出确定代码的情况保留注释，不硬编
+static void EmitAction(std::string& out, const Node& n, const std::string& p,
+                       const std::vector<Var>& vars, const std::string& stateVar) {
+    if (n.actType == 0) return;
+    const Var* target = nullptr;
+    for (size_t i = 0; i < vars.size(); ++i)
+        if (vars[i].name == n.actArg) { target = &vars[i]; break; }
+
+    if (n.actType == 1) {
+        out += p + "// 动作：切到场景 \"" + Esc(n.actArg) + "\"（换成你自己的页面切换）\n";
+        return;
+    }
+    if (n.actType == 2 || n.actType == 3) {
+        if (!target) {
+            out += p + "// 动作：变量 \"" + Esc(n.actArg) + "\" 不存在，未生成代码\n";
+            return;
+        }
+        std::string op = (n.actType == 2) ? " += " : " -= ";
+        std::string one = (target->kind == 1) ? "1" : "1.0f";   // VARD_INT=1
+        out += p + stateVar + "." + target->name + op + one + ";\n";
+        return;
+    }
+    if (n.actType == 4) {
+        if (!target) {
+            out += p + "// 动作：目标窗口可见性靠状态变量控制，先把 \"" + Esc(n.actArg) +
+                   "\" 加进状态结构体\n";
+            return;
+        }
+        out += p + stateVar + "." + target->name + " = !" + stateVar + "." + target->name + ";\n";
+        return;
+    }
+    if (n.actType == 5) {
+        out += p + "// 动作：提示 \"" + Esc(n.actArg) + "\"（导出程序里接你的 toast / 状态栏）\n";
+    }
+}
+
 void EmitNode(std::string& out, const Node& n, int indent, const std::vector<Var>& vars,
               const std::string& stateVar);
 
@@ -376,12 +412,28 @@ void EmitChildren(std::string& out, const Node& n, int indent, const std::vector
     for (int i = 0; i < indent; ++i) p += "    ";
     int cols = n.cols > 0 ? n.cols : 2;
     for (size_t i = 0; i < n.children.size(); ++i) {
-        if (n.layout == 1 && i > 0) {
+        const Node& c = n.children[i];
+        if (c.anchor >= 1 && c.anchor <= 9) {
+            // 锚点：靠 ImGui::GetWindowSize() 现算，跟着窗口缩放走
+            int ax = (c.anchor - 1) % 3, ay = (c.anchor - 1) / 3;
+            std::string xExpr = "0.0f", yExpr = "0.0f";
+            if (ax == 0) xExpr = Num(c.posX) + "f";
+            else if (ax == 1)
+                xExpr = "(ImGui::GetWindowSize().x - " + Num(c.width) + "f) * 0.5f + " + Num(c.posX) + "f";
+            else
+                xExpr = "ImGui::GetWindowSize().x - " + Num(c.width) + "f - " + Num(c.posX) + "f";
+            if (ay == 0) yExpr = Num(c.posY) + "f";
+            else if (ay == 1)
+                yExpr = "(ImGui::GetWindowSize().y - " + Num(c.height) + "f) * 0.5f + " + Num(c.posY) + "f";
+            else
+                yExpr = "ImGui::GetWindowSize().y - " + Num(c.height) + "f - " + Num(c.posY) + "f";
+            out += p + "ImGui::SetCursorPos(ImVec2(" + xExpr + ", " + yExpr + "));\n";
+        } else if (n.layout == 1 && i > 0) {
             out += p + "ImGui::SameLine();\n";
         } else if (n.layout == 2 && i > 0 && (int)i % cols != 0) {
             out += p + "ImGui::SameLine();\n";
         }
-        EmitNode(out, n.children[i], indent, vars, stateVar);
+        EmitNode(out, c, indent, vars, stateVar);
     }
 }
 
@@ -394,6 +446,25 @@ void EmitNode(std::string& out, const Node& n, int indent, const std::vector<Var
     std::string sr = stateVar + ".";
 
     if (n.disabled) out += p + "ImGui::BeginDisabled();\n";
+    int popCol = 0, popVar = 0;
+    if (n.styleFlags & 1) {
+        out += p + "ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(" +
+               std::to_string((int)((n.styleTextColor >> IM_COL32_R_SHIFT) & 0xFF)) + ", " +
+               std::to_string((int)((n.styleTextColor >> IM_COL32_G_SHIFT) & 0xFF)) + ", " +
+               std::to_string((int)((n.styleTextColor >> IM_COL32_B_SHIFT) & 0xFF)) + ", " +
+               std::to_string((int)((n.styleTextColor >> IM_COL32_A_SHIFT) & 0xFF)) + "));\n";
+        ++popCol;
+    }
+    if (n.styleFlags & 4) {
+        out += p + "ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(" +
+               Num(n.stylePadX) + "f, " + Num(n.stylePadY) + "f));\n";
+        ++popVar;
+    }
+    if (n.styleFlags & 8) {
+        out += p + "ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, " + Num(n.styleRounding) +
+               "f);\n";
+        ++popVar;
+    }
 
     switch (n.type) {
         case NODE_WINDOW: {
@@ -430,13 +501,21 @@ void EmitNode(std::string& out, const Node& n, int indent, const std::vector<Var
         case NODE_BUTTON:
             out += p + "if (ImGui::Button(\"" + labelId + "\", ImVec2(" + Num(n.width) + "f, " +
                    Num(n.height) + "f))) {\n";
-            out += p + "    // TODO: 点击逻辑写在这里\n";
+            if (n.actType == 0) out += p + "    // TODO: 点击逻辑写在这里\n";
+            else EmitAction(out, n, p + "    ", vars, stateVar);
             out += p + "}\n";
             break;
 
         case NODE_CHECKBOX:
-            out += p + "ImGui::Checkbox(\"" + labelId + "\", &" + sr +
-                   VarNameOf(vars, n) + ");\n";
+            if (n.actType == 0) {
+                out += p + "ImGui::Checkbox(\"" + labelId + "\", &" + sr +
+                       VarNameOf(vars, n) + ");\n";
+            } else {
+                out += p + "if (ImGui::Checkbox(\"" + labelId + "\", &" + sr +
+                       VarNameOf(vars, n) + ")) {\n";
+                EmitAction(out, n, p + "    ", vars, stateVar);
+                out += p + "}\n";
+            }
             break;
 
         case NODE_SLIDER:
@@ -813,6 +892,8 @@ void EmitNode(std::string& out, const Node& n, int indent, const std::vector<Var
             break;
     }
 
+    if (popVar > 0) out += p + "ImGui::PopStyleVar(" + std::to_string(popVar) + ");\n";
+    if (popCol > 0) out += p + "ImGui::PopStyleColor(" + std::to_string(popCol) + ");\n";
     if (n.disabled) out += p + "ImGui::EndDisabled();\n";
     if (!n.tip.empty()) out += p + "ImGui::SetItemTooltip(\"" + Esc(n.tip) + "\");\n";
 }

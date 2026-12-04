@@ -109,6 +109,7 @@ void Editor::DrawEditorUI() {
     DrawStatusBar();
     DrawExportPopup();
     DrawCodePanel();
+    DrawHistoryPanel();
 
     ImGui::End();
 
@@ -187,6 +188,8 @@ void Editor::DrawExportPopup() {
     if (ImGui::Button("保存到文件", ImVec2(160, 0))) {
         ExportToFile(exportKind_);
     }
+    ImGui::SameLine();
+    if (ImGui::Button("配套 CMake", ImVec2(120, 0))) ExportBuildFiles();
     ImGui::SameLine();
     if (ImGui::Button(T("刷新"), ImVec2(100, 0))) {
         exportText_.clear();
@@ -361,6 +364,7 @@ void Editor::DrawToolbar() {
         ImGui::MenuItem(T("性能统计"), nullptr, &showStats_);
         ImGui::MenuItem(T("动画演示"), nullptr, &showAnim_);
         ImGui::MenuItem(T("C++ 代码"), nullptr, &showCode_);
+        ImGui::MenuItem("历史记录", nullptr, &showHistory_);
         ImGui::Separator();
         if (ImGui::MenuItem(kbMode_ == 0 ? T("输入法 · 系统") : T("输入法 · 内置"))) {
             kbMode_ = (kbMode_ == 0) ? 1 : 0;
@@ -940,6 +944,122 @@ void Editor::DrawPropertyPanel() {
         ImGui::SameLine();
         ImGui::TextDisabled("子控件 %d 个", (int)n->children.size());
         ImGui::TextDisabled("导出时其它地方只留一行 DrawXxx() 调用");
+    }
+
+    // ---- 交互绑定：点这个控件干什么（导出时会生成对应语句）----
+    {
+        ImGui::Separator();
+        ImGui::TextDisabled(T("交互 · 点了干什么"));
+        static const char* kActNames = "无\0切到场景\0变量 +1\0变量 -1\0切换窗口可见\0弹提示\0";
+        int before = n->actType;
+        int want = before;
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::Combo("##acttype", &want, kActNames)) {
+            if (want != before) {
+                n->actType = before;
+                PushUndo();
+                n->actType = want;
+                TouchProject();
+            }
+        }
+        if (n->actType != 0) {
+            const char* hint = (n->actType == 1) ? "填场景名" :
+                               (n->actType == 2 || n->actType == 3) ? "填变量名" :
+                               (n->actType == 4) ? "填窗口标题" : "填提示文本";
+            std::string cur = n->actArg.empty() ? std::string(hint) : n->actArg;
+            float half2 = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.62f;
+            ImGui::BeginDisabled(false);
+            if (ImGui::Button(cur.c_str(), ImVec2(half2, 0))) {
+                actEditNode_ = n->id;
+                OpenInput(8, n);   // target 8 = 动作目标文本（普通文本输入）
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", T("目标"));
+        }
+    }
+
+    // ---- 每控件样式覆盖：只影响这一个控件，不动全局样式 ----
+    {
+        ImGui::Separator();
+        ImGui::TextDisabled(T("样式覆盖 · 只作用于本控件"));
+        int oldFlags = n->styleFlags;
+        int newFlags = oldFlags;
+        bool changed = false;
+
+        bool cText = (oldFlags & 1) != 0;
+        if (ImGui::Checkbox(T("文字色"), &cText)) { newFlags ^= 1; changed = true; }
+        if (cText) {
+            ImGui::SameLine();
+            ImVec4 col = ImGui::ColorConvertU32ToFloat4(n->styleTextColor);
+            if (ImGui::ColorEdit4("##styletext", &col.x,
+                                  ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar)) {
+                n->styleTextColor = ImGui::ColorConvertFloat4ToU32(col);
+                TouchProject();
+            }
+        }
+
+        bool cPad = (oldFlags & 4) != 0;
+        if (ImGui::Checkbox(T("内边距"), &cPad)) { newFlags ^= 4; changed = true; }
+        if (cPad) {
+            ImGui::SameLine();
+            float pad2[2] = {n->stylePadX, n->stylePadY};
+            ImGui::SetNextItemWidth(140.0f);
+            if (ImGui::DragFloat2("##stylepad", pad2, 0.5f, 0.0f, 40.0f, "%.0f")) {
+                n->stylePadX = pad2[0];
+                n->stylePadY = pad2[1];
+                TouchProject();
+            }
+        }
+
+        bool cRound = (oldFlags & 8) != 0;
+        if (ImGui::Checkbox(T("圆角"), &cRound)) { newFlags ^= 8; changed = true; }
+        if (cRound) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(140.0f);
+            if (ImGui::SliderFloat("##styleround", &n->styleRounding, 0.0f, 16.0f, "%.0f")) {
+                TouchProject();
+            }
+        }
+
+        if (changed) {
+            n->styleFlags = oldFlags;
+            PushUndo();
+            n->styleFlags = newFlags;
+            TouchProject();
+        }
+        if (n->styleFlags == 0) ImGui::TextDisabled(T("未覆盖 · 全走全局样式"));
+    }
+
+    // ---- 锚点：贴在父容器的某个位置（自适应界面用）----
+    {
+        ImGui::Separator();
+        ImGui::TextDisabled(T("锚点 · 相对父容器"));
+        static const char* kAnchors = "跟随流式\0左上\0上中\0右上\0左中\0居中\0右中\0左下\0下中\0右下\0";
+        int beforeA = n->anchor;
+        int wantA = beforeA;
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::Combo("##anchor", &wantA, kAnchors)) {
+            if (wantA != beforeA) {
+                n->anchor = beforeA;
+                PushUndo();
+                n->anchor = wantA;
+                TouchProject();
+            }
+        }
+        if (n->anchor != 0) {
+            float off[2] = {n->posX, n->posY};
+            ImGui::SetNextItemWidth(150.0f);
+            if (ImGui::DragFloat2("##anchoroff", off, 0.5f, -400.0f, 800.0f, "偏移 %.0f")) {
+                n->posX = off[0];
+                n->posY = off[1];
+                TouchProject();
+            }
+            int ax = (n->anchor - 1) % 3, ay = (n->anchor - 1) / 3;
+            const char* hx = (ax == 0) ? "左" : (ax == 1) ? "水平居中" : "右";
+            const char* hy = (ay == 0) ? "上" : (ay == 1) ? "垂直居中" : "下";
+            ImGui::TextDisabled("%s / %s · 偏移从锚点算起", hx, hy);
+        }
     }
 
     // 容器：子项排列方式（影响预览和导出代码，两边一致）
@@ -2576,6 +2696,8 @@ void Editor::OpenInput(int target, Node* n) {
         else if (target == 2) sysBackup_ = n->comboItems;
         else if (target == 4) sysBackup_ = n->tip;
         else if (target == 5) sysBackup_ = n->extra;
+        else if (target == 8) sysBackup_ = n->actArg;
+        else if (target == 9) sysBackup_ = treeFilter_;
         else sysBackup_ = paletteFilter_;
 
         sysCaret_ = (int)sysBackup_.size();   // 光标先放末尾
@@ -2624,6 +2746,19 @@ void Editor::SyncSystemInput() {
             JavaInputClose(false);
             status_ = "代码已收回：" + std::to_string((int)codeText_.size()) + " 字节";
             statusTime_ = 2.0f;
+        }
+        return;
+    }
+
+    // 层级树搜索
+    if (sysTarget_ == 9) {
+        std::string live9 = JavaInputLive();
+        treeFilter_ = live9;
+        if (JavaInputTakeCommit()) {
+            sysTarget_ = -1;
+            JavaInputClose(false);
+            status_ = treeFilter_.empty() ? "搜索已清空" : ("搜索：" + treeFilter_);
+            statusTime_ = 1.5f;
         }
         return;
     }
@@ -2698,6 +2833,8 @@ void Editor::SyncSystemInput() {
         n->comboItems = live;
     } else if (sysTarget_ == 4) {
         n->tip = live;
+    } else if (sysTarget_ == 8) {
+        n->actArg = live;
     } else {
         n->extra = live;
     }
@@ -2726,6 +2863,8 @@ void Editor::DrawSystemInputBar() {
                      : (sysTarget_ == 2) ? "选项"
                      : (sysTarget_ == 4) ? "悬停提示"
                      : (sysTarget_ == 5) ? "附加文本"
+                     : (sysTarget_ == 8) ? "动作目标"
+                     : (sysTarget_ == 9) ? "节点搜索"
                      : "筛选词";
 
     std::string live = JavaInputLive();
@@ -2868,6 +3007,9 @@ void Editor::CollectTextChars(std::string& out) const {
     for (int p = 0; p < 6; ++p)
         for (int k = 0; k < 40; ++k) out += kHanPages[p][k];
 
+    // i18n 词表里所有文案（新加词条不用再手动补白名单）
+    out += AllUiChars();
+
     // 界面上写死的中文
     out += "标签变量名选项筛选词完成取消粘贴复制全选字体字形样式导入导出撤销重做"
            "基础控件数值与输入布局与容器装饰拖拽数值整数输入单选组表格树节点标签页"
@@ -2926,7 +3068,16 @@ void Editor::CollectTextChars(std::string& out) const {
            "子项自动排列垂直水平网格每行个放不下会溢出容器"
            "文件插入资源视图编辑多选模式界面模板变量监视性能统计复制日志画布箭头"
            "代码实时跟随界面应用到画布并试玩系统输入法收回这段不是本认得的写法空字节行刷新"
-           "按当前重新生成手动改过停在这个版次这台设备没有输壳没法用已";
+           "按当前重新生成手动改过停在这个版次这台设备没有输壳没法用已"
+           // 交互 / 样式覆盖 / 锚点 / 历史 / CMake 导出
+           "交互点了干什么无切到场景变量切换窗口可见弹提示目标填场景名窗口标题提示文本"
+           "样式覆盖只作用于本控件文字色内边距圆角未全走全局样式"
+           "锚点相对父容器跟随流式左上中右偏移动画布的替代方案"
+           "历史记录最多保留步最近会随工程一起存盘还没有可回退的操作第顶层个回到"
+           "同层顺序上移下移已经是最面了节点搜索清空"
+           "配套生成与说明骨架依赖入口齐全保证替你做资源加载平台适配改名为然后跑"
+           "对应下的文件纹理要自己份只含源码解到本目录已经有这份界面编译怎么"
+           "复制示例程序里换成你页面的结构体加进状态先把它";
 }
 
 void Editor::NotifyFontChanged(const char* msg) {
@@ -3451,6 +3602,110 @@ static void CountBindRec(const std::vector<Node>& list, const std::string& name,
 }
 
 // 变量表窗口：声明变量、改类型无关的初值、删除。导出时只有绑定了的变量才会出现
+// 历史：列出撤销栈，点一下直接跳回去（不用连点几十次撤销）
+void Editor::RestoreSnapshot(int idx) {
+    if (idx < 0 || idx >= (int)undoStack_.size()) return;
+    Snapshot snap = undoStack_[idx];
+    undoStack_.resize(idx);          // 这一条之后的历史作废
+    redoStack_.clear();
+    roots_ = snap.roots;
+    vars_ = snap.vars;
+    scenes_ = snap.scenes;
+    activeScene_ = snap.activeScene;
+    if (scenes_.empty()) {
+        Scene sc; sc.name = "场景 1"; sc.roots = roots_; scenes_.push_back(sc); activeScene_ = 0;
+    }
+    if (activeScene_ < 0 || activeScene_ >= (int)scenes_.size()) activeScene_ = 0;
+    roots_ = scenes_[activeScene_].roots;
+    selectedId_ = snap.selectedId;
+    nextId_ = snap.nextId;
+    if (selectedId_ >= 0 && !FindNode(roots_, selectedId_)) selectedId_ = -1;
+    selIds_.clear();
+    bufOwner_ = -1;
+    TouchProject();
+    status_ = "已回到第 " + std::to_string(idx + 1) + " 步";
+    statusTime_ = 2.0f;
+}
+
+void Editor::DrawHistoryPanel() {
+    if (!showHistory_) return;
+    ImGuiIO& io = ImGui::GetIO();
+    ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x * 0.42f, io.DisplaySize.y * 0.72f),
+                             ImGuiCond_Appearing);
+    if (!ImGui::Begin("历史记录", &showHistory_, ImGuiWindowFlags_NoCollapse)) {
+        ImGui::End();
+        return;
+    }
+    ImGui::TextDisabled("最多保留 60 步；最近 12 步会随工程一起存盘");
+    ImGui::Separator();
+    if (undoStack_.empty()) {
+        ImGui::TextDisabled("还没有可回退的操作");
+    }
+    // 从新到旧列出来
+    for (int i = (int)undoStack_.size() - 1; i >= 0; --i) {
+        const Snapshot& sn = undoStack_[i];
+        int topNodes = 0;
+        int scN = (int)sn.scenes.size();
+        if (sn.activeScene >= 0 && sn.activeScene < scN)
+            topNodes = (int)sn.scenes[sn.activeScene].roots.size();
+        char line[128];
+        std::snprintf(line, sizeof(line), "第 %d 步 · 场景 %d/%d · 顶层 %d 个", i + 1,
+                      sn.activeScene + 1, scN, topNodes);
+        ImGui::PushID(i);
+        if (ImGui::Selectable(line, false, 0, ImVec2(0, 0))) RestoreSnapshot(i);
+        ImGui::PopID();
+    }
+    ImGui::End();
+}
+
+// 一键生成 CMake 工程骨架：导出的 .cpp 旁边多一份 CMakeLists.txt + 构建说明
+void Editor::ExportBuildFiles() {
+    std::string dir = workDir_ + "/exports";
+    EnsureDirLocal(dir);
+    std::string cmake = dir + "/CMakeLists.txt";
+    std::ofstream f(cmake.c_str(), std::ios::binary);
+    if (!f.good()) {
+        status_ = "写入失败：" + cmake;
+        statusTime_ = 3.0f;
+        return;
+    }
+    f << "cmake_minimum_required(VERSION 3.16)\n"
+         "project(imgui_menu LANGUAGES CXX)\n\n"
+         "set(CMAKE_CXX_STANDARD 17)\n"
+         "set(CMAKE_CXX_STANDARD_REQUIRED ON)\n\n"
+         "# dear imgui 放这里：imgui.cpp / imgui_draw.cpp / imgui_tables.cpp / imgui_widgets.cpp\n"
+         "# 以及 backends/imgui_impl_glfw.cpp / backends/imgui_impl_opengl3.cpp\n"
+         "set(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui)\n\n"
+         "add_executable(imgui_menu\n"
+         "    main.cpp\n"
+         "    ${IMGUI_DIR}/imgui.cpp\n"
+         "    ${IMGUI_DIR}/imgui_draw.cpp\n"
+         "    ${IMGUI_DIR}/imgui_tables.cpp\n"
+         "    ${IMGUI_DIR}/imgui_widgets.cpp\n"
+         "    ${IMGUI_DIR}/backends/imgui_impl_glfw.cpp\n"
+         "    ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp\n"
+         ")\n\n"
+         "target_include_directories(imgui_menu PRIVATE ${IMGUI_DIR} ${IMGUI_DIR}/backends)\n"
+         "find_package(glfw3 3.3 REQUIRED)\n"
+         "find_package(OpenGL REQUIRED)\n"
+         "target_link_libraries(imgui_menu PRIVATE glfw OpenGL::GL)\n";
+    f.close();
+
+    std::string readme = dir + "/README_BUILD.md";
+    std::ofstream r(readme.c_str(), std::ios::binary);
+    if (r) {
+        r << "# 怎么编译这份界面\n\n"
+             "1. 把 dear imgui 源码解到 `third_party/imgui`（含 `backends/`）。\n"
+             "2. 本目录已经有 `main.cpp`（点「保存到文件 → 完整示例」生成），改名为 main.cpp。\n"
+             "3. `cmake -B build && cmake --build build`，然后跑 `build/imgui_menu`。\n"
+             "4. 代码注释里的 `assets/xxx` 对应本目录 `assets/` 下的文件，纹理要自己加载。\n\n"
+             "这份骨架只保证依赖和入口齐全，不替你做资源加载与平台适配。\n";
+        r.close();
+    }
+    status_ = "已生成 CMakeLists.txt 与 README_BUILD.md：" + dir;
+    statusTime_ = 3.0f;
+}
+
 void Editor::DrawCodePanel() {
     if (!showCode_) return;
 
@@ -3732,6 +3987,13 @@ void Editor::DrawVarMonitor() {
 // ============================ 层级树 ============================
 // 和画布双向联动：点树 → 选中节点；选中节点在树里高亮
 void Editor::DrawTreePanel() {
+    // 搜索：按标签 / 类型名过滤，只有命中的分支展开
+    if (ImGui::Button(treeFilter_.empty() ? "搜索节点" : treeFilter_.c_str(), ImVec2(-1, 0)))
+        OpenInput(9, nullptr);
+    if (!treeFilter_.empty()) {
+        ImGui::SameLine(0, 4);
+        if (ImGui::SmallButton("×")) { treeFilter_.clear(); }
+    }
     ImGui::TextDisabled("层级 · 点一行即选中，容器点三角展开");
     ImGui::Separator();
 
@@ -3740,9 +4002,34 @@ void Editor::DrawTreePanel() {
         return;
     }
 
+    // 命中判定：自己命中，或后代里有命中的
+    std::function<bool(const Node&)> hit = [&](const Node& n) {
+        if (treeFilter_.empty()) return true;
+        const std::string& f = treeFilter_;
+        auto has = [&](const std::string& hay) {
+            if (hay.size() < f.size()) return false;
+            for (size_t i = 0; i + f.size() <= hay.size(); ++i) {
+                bool ok = true;
+                for (size_t k = 0; k < f.size(); ++k) {
+                    char a = hay[i + k], b = f[k];
+                    if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+                    if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+                    if (a != b) { ok = false; break; }
+                }
+                if (ok) return true;
+            }
+            return false;
+        };
+        if (has(n.label) || has(NodeName(n.type))) return true;
+        for (size_t i = 0; i < n.children.size(); ++i)
+            if (hit(n.children[i])) return true;
+        return false;
+    };
+
     std::function<void(std::vector<Node>&, int)> walk = [&](std::vector<Node>& list, int depth) {
         for (size_t i = 0; i < list.size(); ++i) {
             Node& n = list[i];
+            if (!hit(n)) continue;
             ImGui::PushID(n.id);
 
             ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow |
@@ -3780,6 +4067,38 @@ void Editor::DrawTreePanel() {
                                     NodeName(cur->type));
     } else {
         ImGui::TextDisabled("未选中");
+    }
+
+    if (selectedId_ >= 0) {
+        ImGui::TextDisabled("同层顺序（拖动画布的替代方案）");
+        float half3 = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+        if (ImGui::Button("上移", ImVec2(half3, 0))) {
+            int id = selectedId_;
+            PushUndo();
+            if (!MoveNodeWithinSiblings(roots_, id, -1)) {
+                DoUndo();
+                status_ = "已经在最上面了";
+                statusTime_ = 1.6f;
+            } else {
+                TouchProject();
+                status_ = "已上移";
+                statusTime_ = 1.2f;
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("下移", ImVec2(half3, 0))) {
+            int id = selectedId_;
+            PushUndo();
+            if (!MoveNodeWithinSiblings(roots_, id, 1)) {
+                DoUndo();
+                status_ = "已经在最下面了";
+                statusTime_ = 1.6f;
+            } else {
+                TouchProject();
+                status_ = "已下移";
+                statusTime_ = 1.2f;
+            }
+        }
     }
 }
 

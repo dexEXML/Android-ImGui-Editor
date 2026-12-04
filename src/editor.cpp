@@ -119,6 +119,28 @@ bool BuildPath(const std::vector<Node>& roots, int id, std::vector<const Node*>*
     return false;
 }
 
+static std::vector<Node>* FindSiblingList(std::vector<Node>& list, int id) {
+    for (size_t i = 0; i < list.size(); ++i) {
+        if (list[i].id == id) return &list;
+        std::vector<Node>* r = FindSiblingList(list[i].children, id);
+        if (r) return r;
+    }
+    return nullptr;
+}
+
+bool MoveNodeWithinSiblings(std::vector<Node>& roots, int id, int dir) {
+    std::vector<Node>* list = FindSiblingList(roots, id);
+    if (!list) return false;
+    for (size_t i = 0; i < list->size(); ++i) {
+        if ((*list)[i].id != id) continue;
+        int j = (int)i + dir;
+        if (j < 0 || j >= (int)list->size()) return false;
+        std::swap((*list)[i], (*list)[j]);
+        return true;
+    }
+    return false;
+}
+
 void RemoveNode(std::vector<Node>& roots, int id) {
     for (size_t i = 0; i < roots.size(); ++i) {
         if (roots[i].id == id) {
@@ -207,6 +229,11 @@ static void WriteNode(std::ofstream& f, const Node& n) {
       << (n.disabled ? 1 : 0) << "\n";
     f << "a " << n.alpha << " " << n.aux << "\n";
     f << "L " << n.layout << "\n";
+    f << "A " << n.actType << " " << EscapeField(n.actArg) << "\n";
+    f << "Y " << n.styleFlags << " " << (unsigned int)n.styleTextColor << " "
+      << n.styleFontSize << " " << n.stylePadX << " " << n.stylePadY << " "
+      << n.styleRounding << "\n";
+    f << "N " << n.anchor << "\n";
     f << "V " << n.vec[0] << " " << n.vec[1] << " " << n.vec[2] << " " << n.vec[3] << "\n";
     f << "u " << EscapeField(n.tip) << "\n";
     f << "e " << EscapeField(n.extra) << "\n";
@@ -310,6 +337,21 @@ static Node ReadNode(std::istream& in) {
             std::getline(ls, v);
             if (!v.empty() && v[0] == ' ') v = v.substr(1);
             n.bindVarName = UnescapeField(v);
+        } else if (key == "A") {
+            ls >> n.actType;
+            std::string v;
+            std::getline(ls, v);
+            if (!v.empty() && v[0] == ' ') v = v.substr(1);
+            n.actArg = UnescapeField(v);
+            if (n.actType < 0 || n.actType > 5) n.actType = 0;
+        } else if (key == "Y") {
+            unsigned int col = 0;
+            ls >> n.styleFlags >> col >> n.styleFontSize >> n.stylePadX >> n.stylePadY >>
+                n.styleRounding;
+            n.styleTextColor = (ImU32)col;
+        } else if (key == "N") {
+            ls >> n.anchor;
+            if (n.anchor < 0 || n.anchor > 9) n.anchor = 0;
         } else if (key == "k") {
             int count = 0;
             ls >> count;
@@ -539,9 +581,12 @@ void Editor::RenderPreviewPass(float dt) {
 }
 
 void Editor::RenderNodesIntoPreview(std::vector<Node>& list) {
+    const std::vector<Node>* prev = renderParent_;
+    renderParent_ = &list;
     for (size_t i = 0; i < list.size(); ++i) {
         RenderOneNode(list[i]);
     }
+    renderParent_ = prev;
 }
 
 // 下拉/单选共用的逗号拆分
@@ -574,19 +619,53 @@ static void EditHintBox(ImVec2 a, ImVec2 b, const char* caption) {
 
 void Editor::RenderChildList(const Node& n) {
     int cols = n.cols > 0 ? n.cols : 2;
+    const std::vector<Node>* prev = renderParent_;
+    renderParent_ = &n.children;
     for (size_t i = 0; i < n.children.size(); ++i) {
-        if (n.layout == 1 && i > 0) {
+        Node& child = const_cast<Node&>(n.children[i]);
+        if (child.anchor >= 1 && child.anchor <= 9) {
+            // 锚点：按父容器内容区把自己贴到某个角/边/中心，posX/posY 变成「离锚点的偏移」
+            ImVec2 wp = ImGui::GetWindowPos();
+            ImVec2 rmin = ImGui::GetWindowContentRegionMin();
+            ImVec2 rmax = ImGui::GetWindowContentRegionMax();
+            float x0 = wp.x + rmin.x, y0 = wp.y + rmin.y;
+            float rw = (wp.x + rmax.x) - x0, rh = (wp.y + rmax.y) - y0;
+            if (rw < 1.0f) rw = 1.0f;
+            if (rh < 1.0f) rh = 1.0f;
+            int ax = (child.anchor - 1) % 3;   // 0 左 1 中 2 右
+            int ay = (child.anchor - 1) / 3;   // 0 上 1 中 2 下
+            float x = x0 + child.posX;
+            float y = y0 + child.posY;
+            if (ax == 1) x = x0 + (rw - child.width) * 0.5f + child.posX;
+            if (ax == 2) x = x0 + rw - child.width - child.posX;
+            if (ay == 1) y = y0 + (rh - child.height) * 0.5f + child.posY;
+            if (ay == 2) y = y0 + rh - child.height - child.posY;
+            ImGui::SetCursorScreenPos(ImVec2(x, y));
+        } else if (n.layout == 1 && i > 0) {
             ImGui::SameLine();
         } else if (n.layout == 2 && i > 0 && (int)i % cols != 0) {
             ImGui::SameLine();
         }
-        RenderOneNode(const_cast<Node&>(n.children[i]));
+        RenderOneNode(child);
     }
+    renderParent_ = prev;
 }
 
 void Editor::RenderOneNode(Node& n) {
     ImGui::PushID(n.id);
     if (n.disabled) ImGui::BeginDisabled();
+
+    // 每控件样式覆盖：文字色 / 内边距 / 圆角（样式栈成对弹出，绝不泄漏）
+    int popCol = 0, popVar = 0;
+    if (n.styleFlags & 1) { ImGui::PushStyleColor(ImGuiCol_Text, n.styleTextColor); ++popCol; }
+    if (n.styleFlags & 4) {
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(n.stylePadX, n.stylePadY));
+        ++popVar;
+    }
+    if (n.styleFlags & 8) {
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, n.styleRounding);
+        ++popVar;
+    }
 
     std::string labelId = n.label + "###" + std::to_string(n.id);
     std::string lbl = n.label;
@@ -637,6 +716,44 @@ void Editor::RenderOneNode(Node& n) {
             n.width = wsz.x;
             n.height = wsz.y;
 
+            // 智能参考线：拖动时吸到兄弟窗口的边和中线（阈值 7 逻辑像素）
+            if (!playMode_ && renderParent_ && ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+                ImGui::IsWindowFocused()) {
+                float cx[3] = {n.posX, n.posX + n.width * 0.5f, n.posX + n.width};
+                float cy[3] = {n.posY, n.posY + n.height * 0.5f, n.posY + n.height};
+                float bestDX = 1.0e9f, bestDY = 1.0e9f, guideX = -1.0f, guideY = -1.0f;
+                for (size_t si2 = 0; si2 < renderParent_->size(); ++si2) {
+                    const Node& sib = (*renderParent_)[si2];
+                    if (sib.id == n.id) continue;
+                    float sx[3] = {sib.posX, sib.posX + sib.width * 0.5f, sib.posX + sib.width};
+                    float sy[3] = {sib.posY, sib.posY + sib.height * 0.5f, sib.posY + sib.height};
+                    for (int a = 0; a < 3; ++a) {
+                        for (int b = 0; b < 3; ++b) {
+                            float dx = sx[a] - cx[b];
+                            if (fabsf(dx) < 7.0f && fabsf(dx) < fabsf(bestDX)) {
+                                bestDX = dx;
+                                guideX = sx[a];
+                            }
+                            float dy = sy[a] - cy[b];
+                            if (fabsf(dy) < 7.0f && fabsf(dy) < fabsf(bestDY)) {
+                                bestDY = dy;
+                                guideY = sy[a];
+                            }
+                        }
+                    }
+                }
+                if (guideX >= 0.0f) n.posX += bestDX;
+                if (guideY >= 0.0f) n.posY += bestDY;
+                ImDrawList* gdl = ImGui::GetBackgroundDrawList();
+                if (guideX >= 0.0f)
+                    gdl->AddLine(ImVec2(guideX, 0.0f), ImVec2(guideX, 4000.0f),
+                                 IM_COL32(255, 90, 160, 180), 1.0f);
+                if (guideY >= 0.0f)
+                    gdl->AddLine(ImVec2(0.0f, guideY), ImVec2(4000.0f, guideY),
+                                 IM_COL32(255, 90, 160, 180), 1.0f);
+                if (guideX >= 0.0f || guideY >= 0.0f) snapApplyId_ = n.id;
+            }
+
             // 网格对齐：手指一松开就把窗口吸到格子上，然后强推一次位置
             if (gridSnap_ && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
                 float sx = SnapValue(n.posX), sy = SnapValue(n.posY);
@@ -672,12 +789,13 @@ void Editor::RenderOneNode(Node& n) {
             if (ImGui::Button(labelId.c_str(), ImVec2(n.width, n.height))) {
                 status_ = "按钮被点击：" + lbl;
                 statusTime_ = 2.0f;
+                RunNodeAction(n);
             }
             break;
         }
 
         case NODE_CHECKBOX:
-            ImGui::Checkbox(labelId.c_str(), &n.boolValue);
+            if (ImGui::Checkbox(labelId.c_str(), &n.boolValue)) RunNodeAction(n);
             break;
 
         case NODE_SLIDER:
@@ -1218,8 +1336,61 @@ void Editor::RenderOneNode(Node& n) {
         }
     }
 
+    if (popVar > 0) ImGui::PopStyleVar(popVar);
+    if (popCol > 0) ImGui::PopStyleColor(popCol);
     if (n.disabled) ImGui::EndDisabled();
     ImGui::PopID();
+}
+
+// 点控件时执行绑定的动作（试玩模式下才真跑，编辑模式下只给提示）
+void Editor::RunNodeAction(Node& n) {
+    if (n.actType == 0) return;
+    if (n.actType == 1) {
+        for (size_t i = 0; i < scenes_.size(); ++i) {
+            if (scenes_[i].name == n.actArg && (int)i != activeScene_) {
+                SwitchScene((int)i);
+                status_ = "动作：切到场景「" + n.actArg + "」";
+                statusTime_ = 2.0f;
+                return;
+            }
+        }
+        status_ = "动作：找不到场景「" + n.actArg + "」";
+        statusTime_ = 2.0f;
+        return;
+    }
+    if (n.actType == 2 || n.actType == 3) {
+        float d = (n.actType == 2) ? 1.0f : -1.0f;
+        for (size_t i = 0; i < vars_.size(); ++i) {
+            if (vars_[i].name != n.actArg) continue;
+            if (vars_[i].kind == VARD_INT) vars_[i].i += (int)d;
+            else if (vars_[i].kind == VARD_FLOAT) vars_[i].f += d;
+            
+            else break;
+            status_ = "动作：变量 " + n.actArg + " " + (d > 0 ? "+1" : "-1");
+            statusTime_ = 2.0f;
+            return;
+        }
+        status_ = "动作：找不到数值变量「" + n.actArg + "」";
+        statusTime_ = 2.0f;
+        return;
+    }
+    if (n.actType == 4) {
+        for (size_t i = 0; i < roots_.size(); ++i) {
+            if (roots_[i].label == n.actArg || roots_[i].varName == n.actArg) {
+                roots_[i].boolValue = !roots_[i].boolValue;
+                status_ = "动作：切换窗口「" + roots_[i].label + "」";
+                statusTime_ = 2.0f;
+                return;
+            }
+        }
+        status_ = "动作：找不到目标窗口「" + n.actArg + "」";
+        statusTime_ = 2.0f;
+        return;
+    }
+    if (n.actType == 5) {
+        status_ = n.actArg.empty() ? "提示：这里放提示文本" : ("提示：" + n.actArg);
+        statusTime_ = 2.4f;
+    }
 }
 
 // 把样式编辑器里的值应用到「预览上下文」
@@ -1903,6 +2074,88 @@ void Editor::NewProject() {
     statusTime_ = 2.0f;
 }
 
+// ============================ 撤销栈落盘 ============================
+// 只存「最近 12 步」，格式和工程文件同源（复用 WriteNode / ReadNode）
+void Editor::SaveUndoStack() {
+    if (workDir_.empty()) return;
+    EnsureDir(workDir_);
+    std::string path = workDir_ + "/undo.stack";
+    std::ofstream f(path.c_str(), std::ios::binary);
+    if (!f.good()) return;
+    int keep = (int)undoStack_.size();
+    if (keep > 12) keep = 12;
+    int start = (int)undoStack_.size() - keep;
+    f << "UNDO 1\n";
+    f << "count " << keep << "\n";
+    for (int i = start; i < (int)undoStack_.size(); ++i) {
+        const Snapshot& sn = undoStack_[i];
+        f << "b " << sn.activeScene << " " << sn.selectedId << " " << sn.nextId << " "
+          << sn.scenes.size() << "\n";
+        for (size_t si = 0; si < sn.scenes.size(); ++si) {
+            f << "scene " << EscapeField(sn.scenes[si].name) << "\n";
+            f << "roots " << sn.scenes[si].roots.size() << "\n";
+            for (size_t r = 0; r < sn.scenes[si].roots.size(); ++r) WriteNode(f, sn.scenes[si].roots[r]);
+        }
+        f << "vars " << sn.vars.size() << "\n";
+        for (size_t v = 0; v < sn.vars.size(); ++v) {
+            const VarDecl& d = sn.vars[v];
+            f << "var " << d.kind << " " << (d.b ? 1 : 0) << " " << d.i << " " << d.f << " "
+              << d.v[0] << " " << d.v[1] << " " << d.v[2] << " " << d.v[3] << " "
+              << EscapeField(d.name) << " " << EscapeField(d.s) << "\n";
+        }
+    }
+}
+
+void Editor::LoadUndoStack() {
+    if (workDir_.empty()) return;
+    std::ifstream f((workDir_ + "/undo.stack").c_str(), std::ios::binary);
+    if (!f.good()) return;
+    std::string magic;
+    int ver = 0;
+    f >> magic >> ver;
+    if (magic != "UNDO") return;
+    std::string tag;
+    int count = 0;
+    f >> tag >> count;
+    if (count < 0 || count > 60) return;
+    undoStack_.clear();
+    redoStack_.clear();
+    for (int i = 0; i < count; ++i) {
+        Snapshot sn;
+        int sc = 0;
+        f >> tag >> sn.activeScene >> sn.selectedId >> sn.nextId >> sc;
+        for (int s2 = 0; s2 < sc; ++s2) {
+            Scene scene;
+            std::string nm;
+            f >> tag;
+            std::getline(f, nm);
+            if (!nm.empty() && nm[0] == ' ') nm = nm.substr(1);
+            scene.name = UnescapeField(nm);
+            int rc = 0;
+            f >> tag >> rc;
+            for (int r = 0; r < rc; ++r) scene.roots.push_back(ReadNode(f));
+            sn.scenes.push_back(scene);
+        }
+        int vc = 0;
+        f >> tag >> vc;
+        for (int v = 0; v < vc; ++v) {
+            VarDecl d;
+            std::string nm, sv;
+            f >> tag >> d.kind >> d.b >> d.i >> d.f >> d.v[0] >> d.v[1] >> d.v[2] >> d.v[3];
+            std::getline(f, nm);
+            if (!nm.empty() && nm[0] == ' ') nm = nm.substr(1);
+            d.name = UnescapeField(nm);
+            std::getline(f, sv);
+            if (!sv.empty() && sv[0] == ' ') sv = sv.substr(1);
+            d.s = UnescapeField(sv);
+            sn.vars.push_back(d);
+        }
+        if (!sn.scenes.empty() && sn.activeScene >= 0 && sn.activeScene < (int)sn.scenes.size())
+            sn.roots = sn.scenes[sn.activeScene].roots;
+        undoStack_.push_back(sn);
+    }
+}
+
 bool Editor::SaveProject(std::string* err) {
     if (workDir_.empty()) {
         if (err) *err = "工作目录未设置";
@@ -1936,6 +2189,7 @@ bool Editor::SaveProject(std::string* err) {
           << " " << EscapeField(v.name) << " " << EscapeField(v.s) << "\n";
     }
     f.close();
+    SaveUndoStack();
     dirty_ = false;
     status_ = "已保存：" + path;
     statusTime_ = 3.0f;
@@ -2038,6 +2292,7 @@ bool Editor::LoadProject(std::string* err) {
     }
 
     selectedId_ = -1;
+    LoadUndoStack();          // 上次退出前的撤销历史一并恢复
     dirty_ = false;
     status_ = "已加载：" + path;
     statusTime_ = 3.0f;

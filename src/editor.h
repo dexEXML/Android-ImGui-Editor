@@ -153,6 +153,24 @@ struct Node {
     // 容器内子项的排列方式：0=垂直（ImGui 默认） 1=水平 2=网格（每行 cols 个）
     int layout = 0;
 
+    // ---- 交互绑定（点这个控件干什么）----
+    // 0=无 1=切到场景 2=变量 +1 3=变量 -1 4=切换目标窗口可见 5=弹提示
+    int actType = 0;
+    std::string actArg;          // 场景名 / 变量名 / 窗口名 / 提示文本
+
+    // ---- 每控件样式覆盖（位掩码，0=全走全局样式）----
+    // bit0 文字颜色 bit1 字号 bit2 内边距 bit3 圆角
+    int styleFlags = 0;
+    ImU32 styleTextColor = IM_COL32(232, 232, 235, 255);
+    float styleFontSize = 0.0f;          // 0 = 不缩放
+    float stylePadX = 6.0f;
+    float stylePadY = 4.0f;
+    float styleRounding = 4.0f;
+
+    // ---- 锚点（只在有边界的父容器里生效）：0=跟流式
+    // 1=左上 2=上中 3=右上 4=左中 5=居中 6=右中 7=左下 8=下中 9=右下
+    int anchor = 0;
+
     // 内部标记
     bool applySizeOnce = true;           // 属性面板改过尺寸 → 预览里强制套用一次
     bool collapsed = false;              // 折叠头在预览里的展开状态
@@ -188,6 +206,7 @@ const Node* FindNode(const std::vector<Node>& list, int id);
 std::vector<Node>* FindSiblings(std::vector<Node>& roots, int id);
 bool BuildPath(const std::vector<Node>& roots, int id, std::vector<const Node*>* out);
 void RemoveNode(std::vector<Node>& roots, int id);
+bool MoveNodeWithinSiblings(std::vector<Node>& roots, int id, int dir);   // dir=-1 上移 +1 下移
 Node CloneNodeWithNewIds(const Node& src, int* nextId);
 void CollectStatefulNodes(std::vector<Node*>& out, std::vector<Node>& roots);
 
@@ -298,6 +317,8 @@ private:
     void RenderNodesIntoPreview(std::vector<Node>& list);
     void RenderChildList(const Node& n);   // 按 n.layout 排子项（垂直 / 水平 / 网格）
     void RenderOneNode(Node& n);
+    void RunNodeAction(Node& n);        // 执行节点绑定的交互动作（试玩/preview 内）
+    const std::vector<Node>* renderParent_ = nullptr;   // 当前在渲染哪个列表（智能参考线用）
 
     // ---- 编辑器界面 ----
     void DrawEditorUI();
@@ -316,7 +337,13 @@ private:
     bool themeSet_[3] = {false, false, false};
     void ApplyPreviewStyle();
     void DrawImportPopup();
+    void DrawHistoryPanel();       // 撤销历史（可跳回任意一步）
+    void RestoreSnapshot(int idx); // 跳到某一步
+    bool showHistory_ = false;
+    void SaveUndoStack();          // 撤销栈落盘（退出不丢）
+    void LoadUndoStack();
     void DrawCodePanel();          // 实时 C++ 代码（系统输入法编辑 + 回灌画布/试玩）
+    void ExportBuildFiles();       // 导出 CMakeLists.txt + 构建说明
     void OpenCodeInput();          // 进入代码输入（sysTarget_ = 7）
     void DrawCodeInputBar();       // 顶部代码输入条（多行实时预览 + 完成/取消）
     void DrawVarsPopup();          // 变量表
@@ -488,6 +515,8 @@ private:
 
     // 实时 C++ 代码面板
     bool showCode_ = false;
+    std::string treeFilter_;    // 层级树搜索词（sysTarget_ = 9）
+    int actEditNode_ = -1;      // 正在编辑哪个节点的「动作目标」文本（sysTarget_=7 时用）
     std::string codeText_;      // 当前显示的源码
     bool codeFollow_ = true;    // 跟随界面自动重新生成（用户手改后自动关掉）
     bool codeTouched_ = false;  // 手动编辑过，不再自动覆盖
