@@ -54,6 +54,8 @@ A drag-and-drop visual editor for Dear ImGui running on Android, built with **ND
 - **导出带主题函数**：生成独立的 `ApplyTheme()`（片段/模块化两种形式都有），外部工程改主题只改这一处
 - **素材清单**：导出时在 `exports/assets/README.md` 写一张表——文件、尺寸、体积、被哪些控件引用
 - **容器子项批量**：容器节点属性里可「选中全部子项 / 只选同类子项」，接着批量改
+- **对齐与布局**：等宽 / 等高 / 同尺寸 / 水平居中 / 垂直居中 / 等距分布，附网格对齐（松手即吸附，格距可调）
+- **中英界面**：工具栏一键切 CN / EN，语言记在工程目录 `ui.lang`；节点库 52 个控件名双语，搜索中英都能命中
 
 **English**
 
@@ -80,6 +82,8 @@ A drag-and-drop visual editor for Dear ImGui running on Android, built with **ND
 - **Exported theme function**: a standalone `ApplyTheme()` in both snippet and modular output — restyling downstream is a one-place edit
 - **Asset manifest**: `exports/assets/README.md` lists file, dimensions, size and which widgets reference it
 - **Container batch**: select all children or same-type children of a container, then batch-edit
+- **Align & layout**: same width / height / size, center H / V, distribute vertically, plus grid snap on release with adjustable step
+- **CN / EN UI**: one-tap language switch in the toolbar, remembered in `ui.lang`; all 52 widget names are bilingual and searchable in either language
 
 ---
 

@@ -595,7 +595,10 @@ void Editor::RenderOneNode(Node& n) {
                     ImGui::SetNextWindowSize(ImVec2(n.width, n.height), ImGuiCond_FirstUseEver);
                 }
             }
-            ImGui::SetNextWindowPos(ImVec2(n.posX, n.posY), ImGuiCond_FirstUseEver);
+            bool forcePos = (snapApplyId_ == n.id);
+            ImGui::SetNextWindowPos(ImVec2(n.posX, n.posY),
+                                    forcePos ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
+            if (forcePos) snapApplyId_ = -1;
             if (n.alpha < 1.0f) ImGui::SetNextWindowBgAlpha(n.alpha);
 
             bool openState = n.boolValue;
@@ -616,6 +619,16 @@ void Editor::RenderOneNode(Node& n) {
             n.posY = wpos.y;
             n.width = wsz.x;
             n.height = wsz.y;
+
+            // 网格对齐：手指一松开就把窗口吸到格子上，然后强推一次位置
+            if (gridSnap_ && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+                float sx = SnapValue(n.posX), sy = SnapValue(n.posY);
+                if (sx != n.posX || sy != n.posY) {
+                    n.posX = sx;
+                    n.posY = sy;
+                    snapApplyId_ = n.id;
+                }
+            }
 
             pickRects_.push_back(PickRect{n.id, wpos, ImVec2(wpos.x + wsz.x, wpos.y + wsz.y)});
 
@@ -1224,6 +1237,142 @@ void Editor::ApplyPreviewStyle() {
     c[ImGuiCol_TabSelected] = style_.accent;
 
     ImGui::SetCurrentContext(cur);
+}
+
+// ============================ 对齐 / 布局 ============================
+// 选中集里第一个（主选）当基准，其余向它看齐
+static void CollectSelNodes(std::vector<Node>& roots, const std::vector<int>& ids,
+                            std::vector<Node*>* out, int primary) {
+    out->clear();
+    Node* base = nullptr;
+    for (size_t i = 0; i < ids.size(); ++i) {
+        Node* n = FindNode(roots, ids[i]);
+        if (!n) continue;
+        if (n->id == primary) base = n;
+        out->push_back(n);
+    }
+    if (base && !out->empty()) {   // 基准放最前面
+        for (size_t i = 0; i < out->size(); ++i) {
+            if ((*out)[i] == base) {
+                Node* tmp = (*out)[0];
+                (*out)[0] = base;
+                (*out)[i] = tmp;
+                break;
+            }
+        }
+    }
+}
+
+void Editor::AlignSameWidth() {
+    std::vector<Node*> sel;
+    CollectSelNodes(roots_, selIds_, &sel, selectedId_);
+    if (sel.size() < 2) return;
+    PushUndo();
+    float w = sel[0]->width;
+    for (size_t i = 1; i < sel.size(); ++i) sel[i]->width = w;
+    TouchProject();
+    status_ = "已统一宽度 " + std::to_string((int)w) + "px";
+    statusTime_ = 1.8f;
+}
+
+void Editor::AlignSameHeight() {
+    std::vector<Node*> sel;
+    CollectSelNodes(roots_, selIds_, &sel, selectedId_);
+    if (sel.size() < 2) return;
+    PushUndo();
+    float h = sel[0]->height;
+    for (size_t i = 1; i < sel.size(); ++i) sel[i]->height = h;
+    TouchProject();
+    status_ = "已统一高度 " + std::to_string((int)h) + "px";
+    statusTime_ = 1.8f;
+}
+
+void Editor::AlignSameSize() {
+    std::vector<Node*> sel;
+    CollectSelNodes(roots_, selIds_, &sel, selectedId_);
+    if (sel.size() < 2) return;
+    PushUndo();
+    float w = sel[0]->width, h = sel[0]->height;
+    for (size_t i = 1; i < sel.size(); ++i) {
+        sel[i]->width = w;
+        sel[i]->height = h;
+    }
+    TouchProject();
+    status_ = "已统一尺寸 " + std::to_string((int)w) + "×" + std::to_string((int)h);
+    statusTime_ = 1.8f;
+}
+
+// 居中只对窗口有效：其余控件是流式布局，位置由 ImGui 自己排
+void Editor::AlignCenterH() {
+    std::vector<Node*> sel;
+    CollectSelNodes(roots_, selIds_, &sel, selectedId_);
+    if (sel.empty()) return;
+    PushUndo();
+    int moved = 0;
+    float pw = wantPreviewW_ > 0 ? (float)wantPreviewW_ : (float)previewW_;
+    for (size_t i = 0; i < sel.size(); ++i) {
+        if (sel[i]->type != NODE_WINDOW) continue;
+        sel[i]->posX = SnapValue((pw - sel[i]->width) * 0.5f);
+        ++moved;
+    }
+    TouchProject();
+    status_ = moved ? "已水平居中 " + std::to_string(moved) + " 个窗口"
+                    : "水平居中只对窗口生效";
+    statusTime_ = 2.0f;
+}
+
+void Editor::AlignCenterV() {
+    std::vector<Node*> sel;
+    CollectSelNodes(roots_, selIds_, &sel, selectedId_);
+    if (sel.empty()) return;
+    PushUndo();
+    int moved = 0;
+    float ph = wantPreviewH_ > 0 ? (float)wantPreviewH_ : (float)previewH_;
+    for (size_t i = 0; i < sel.size(); ++i) {
+        if (sel[i]->type != NODE_WINDOW) continue;
+        sel[i]->posY = SnapValue((ph - sel[i]->height) * 0.5f);
+        ++moved;
+    }
+    TouchProject();
+    status_ = moved ? "已垂直居中 " + std::to_string(moved) + " 个窗口"
+                    : "垂直居中只对窗口生效";
+    statusTime_ = 2.0f;
+}
+
+// 等距分布：按纵坐标排序后重排，间距取「可用高度 / 个数」
+void Editor::DistributeV() {
+    std::vector<Node*> sel;
+    CollectSelNodes(roots_, selIds_, &sel, selectedId_);
+    if (sel.size() < 3) {
+        status_ = "等距分布至少选 3 个窗口";
+        statusTime_ = 2.0f;
+        return;
+    }
+    std::vector<Node*> wins;
+    for (size_t i = 0; i < sel.size(); ++i)
+        if (sel[i]->type == NODE_WINDOW) wins.push_back(sel[i]);
+    if (wins.size() < 3) {
+        status_ = "等距分布至少选 3 个窗口";
+        statusTime_ = 2.0f;
+        return;
+    }
+    std::sort(wins.begin(), wins.end(), [](const Node* a, const Node* b) {
+        return a->posY < b->posY;
+    });
+    PushUndo();
+    float top = wins.front()->posY;
+    float bottom = wins.back()->posY + wins.back()->height;
+    float total = 0.0f;
+    for (size_t i = 0; i < wins.size(); ++i) total += wins[i]->height;
+    float gap = (bottom - top - total) / (float)(wins.size() - 1);
+    float cur = top;
+    for (size_t i = 0; i < wins.size(); ++i) {
+        wins[i]->posY = SnapValue(cur);
+        cur += wins[i]->height + gap;
+    }
+    TouchProject();
+    status_ = "已等距分布 " + std::to_string(wins.size()) + " 个窗口";
+    statusTime_ = 2.0f;
 }
 
 // ============================ 主题预设 ============================

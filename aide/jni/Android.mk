@@ -14,6 +14,7 @@ LOCAL_SRC_FILES := \
     src/editor_ui.cpp \
     src/codegen.cpp \
     src/stb_impl.cpp \
+    src/i18n.cpp \
     imgui/imgui.cpp \
     imgui/imgui_draw.cpp \
     imgui/imgui_tables.cpp \

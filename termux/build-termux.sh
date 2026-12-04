@@ -96,6 +96,7 @@ $CXX -shared -O2 -std=c++17 -fPIC -DNDEBUG \
     "$ROOT/src/editor_ui.cpp" \
     "$ROOT/src/codegen.cpp" \
     "$ROOT/src/stb_impl.cpp" \
+    "$ROOT/src/i18n.cpp" \
     "$ROOT/third_party/imgui/imgui.cpp" \
     "$ROOT/third_party/imgui/imgui_draw.cpp" \
     "$ROOT/third_party/imgui/imgui_tables.cpp" \

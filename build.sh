@@ -134,6 +134,7 @@ build_abi() {
         "$ROOT/src/editor_ui.cpp" \
         "$ROOT/src/codegen.cpp" \
         "$ROOT/src/stb_impl.cpp" \
+        "$ROOT/src/i18n.cpp" \
         "$ROOT/third_party/imgui/imgui.cpp" \
         "$ROOT/third_party/imgui/imgui_draw.cpp" \
         "$ROOT/third_party/imgui/imgui_tables.cpp" \
@@ -193,13 +194,13 @@ fi
 if [ -f "$RESZIP" ]; then
     "$AAPT2" link -o "$APKDIR/base.apk" \
         --manifest "$PKGMAN" \
-        --version-code 11 --version-name 2.1 \
+        --version-code 12 --version-name 2.2 \
         -I "$ANDROID_JAR" \
         "$RESZIP" || die "链接 APK 失败"
 else
     "$AAPT2" link -o "$APKDIR/base.apk" \
         --manifest "$PKGMAN" \
-        --version-code 11 --version-name 2.1 \
+        --version-code 12 --version-name 2.2 \
         -I "$ANDROID_JAR" || die "链接 APK 失败"
 fi
 

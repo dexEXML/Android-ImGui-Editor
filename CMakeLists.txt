@@ -14,6 +14,7 @@ add_library(imgui_editor SHARED
         src/editor_ui.cpp
         src/codegen.cpp
         src/stb_impl.cpp
+        src/i18n.cpp
         third_party/imgui/imgui.cpp
         third_party/imgui/imgui_draw.cpp
         third_party/imgui/imgui_tables.cpp

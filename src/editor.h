@@ -343,6 +343,17 @@ private:
     void DeleteSelectedBatch();
     void DuplicateSelectedBatch();
     int BindSelectedToVar(const std::string& varName);   // 返回成功绑定的个数
+
+    // ---- 对齐 / 布局 ----
+    void AlignSameWidth();
+    void AlignSameHeight();
+    void AlignSameSize();
+    void AlignCenterH();
+    void AlignCenterV();
+    void DistributeV();
+    float SnapValue(float v) const {
+        return gridSnap_ ? (roundf(v / gridSize_) * gridSize_) : v;
+    }
     void MoveSelected(int delta);
     void DuplicateSelected();
     void DeleteSelected();
@@ -378,6 +389,10 @@ private:
     bool showVars_ = false;
     std::vector<int> selIds_;        // 多选集合（多选模式才有内容）
     bool multiSel_ = false;          // 多选模式开关
+    bool gridSnap_ = false;          // 网格对齐
+    float gridSize_ = 8.0f;
+    int snapApplyId_ = -1;           // 松手后需要强制套一次对齐位置的窗口
+    bool uiEnglish_ = false;         // 界面语言：false = 中文，true = English
     bool showInspector_ = false;     // 预览上叠控件名与尺寸
     bool showVarMonitor_ = false;    // 预览时看变量实时值
     int varEditIdx_ = -1;            // 变量表里正在改名的行
