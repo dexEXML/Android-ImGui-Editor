@@ -155,6 +155,12 @@ struct Node {
 };
 
 // ----------------------------- 工具函数 -----------------------------
+// 一个场景 = 一棵节点树。工程可以有多页界面（主菜单 / 设置页 …）
+struct Scene {
+    std::string name = "场景 1";
+    std::vector<Node> roots;
+};
+
 Node* FindNode(std::vector<Node>& list, int id);
 const Node* FindNode(const std::vector<Node>& list, int id);
 std::vector<Node>* FindSiblings(std::vector<Node>& roots, int id);
@@ -280,6 +286,13 @@ private:
     void DrawVarsPopup();          // 变量表
     void DrawTreePanel();          // 层级树（组件库同栏切换）
     void DrawVarMonitor();         // 变量监视器（预览里看实时值）
+    void DrawScenePopup();         // 场景管理（多页界面）
+
+    // ---- 多场景 ----
+    void SyncScene();              // 把 roots_ 写回当前场景槽
+    void SwitchScene(int idx);
+    void NewScene();
+    void DeleteScene(int idx);
 
     // ---- 变量 ----
     VarDecl* FindVar(const std::string& name);
@@ -294,6 +307,11 @@ private:
     // ---- 交互 ----
     void AddNode(int type);
     void SelectNode(int id);
+    void ToggleSelect(int id);         // 多选：加入 / 移出选中集
+    bool HasMulti() const { return multiSel_ && selIds_.size() >= 2; }
+    void DeleteSelectedBatch();
+    void DuplicateSelectedBatch();
+    int BindSelectedToVar(const std::string& varName);   // 返回成功绑定的个数
     void MoveSelected(int delta);
     void DuplicateSelected();
     void DeleteSelected();
@@ -303,6 +321,8 @@ private:
     struct Snapshot {
         std::vector<Node> roots;
         std::vector<VarDecl> vars;
+        std::vector<Scene> scenes;
+        int activeScene = 0;
         int selectedId;
         int nextId;
     };
@@ -315,9 +335,15 @@ private:
 
     // ---- 状态 ----
     std::vector<Node> roots_;
+    std::vector<Scene> scenes_;      // 多场景：scenes_[activeScene_].roots 是 roots_ 的镜像
+    int activeScene_ = 0;
+    bool showScenes_ = false;
+    int nameEditWhat_ = 0;           // 名字编辑对象：0 = 变量，1 = 场景名
     std::vector<VarDecl> vars_;
     int paletteTab_ = 0;             // 0 = 组件库 1 = 层级树
     bool showVars_ = false;
+    std::vector<int> selIds_;        // 多选集合（多选模式才有内容）
+    bool multiSel_ = false;          // 多选模式开关
     bool showInspector_ = false;     // 预览上叠控件名与尺寸
     bool showVarMonitor_ = false;    // 预览时看变量实时值
     int varEditIdx_ = -1;            // 变量表里正在改名的行

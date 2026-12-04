@@ -105,6 +105,7 @@ void Editor::DrawEditorUI() {
     DrawFontPopup();
     DrawVarsPopup();
     DrawVarMonitor();
+    DrawScenePopup();
 }
 
 // ============================ 导出弹窗 ============================
@@ -290,6 +291,32 @@ void Editor::DrawToolbar() {
         std::snprintf(vb, sizeof(vb), "变量 %d", (int)vars_.size());
         if (ImGui::Button(vb, ImVec2(bw, 0))) showVars_ = true;
     }
+    ImGui::SameLine();
+    {
+        ImVec4 on = ImVec4(0.20f, 0.42f, 0.66f, 1.0f);
+        if (multiSel_) ImGui::PushStyleColor(ImGuiCol_Button, on);
+        char mb[40];
+        std::snprintf(mb, sizeof(mb), multiSel_ ? "多选 %d" : "多选", (int)selIds_.size());
+        if (ImGui::Button(mb, ImVec2(bw, 0))) {
+            multiSel_ = !multiSel_;
+            if (!multiSel_) {
+                int keep = selectedId_;
+                selIds_.clear();
+                if (keep >= 0) selIds_.push_back(keep);
+            }
+            status_ = multiSel_ ? "多选：轻点控件加选 / 再点取消" : "已退出多选";
+            statusTime_ = 1.8f;
+        }
+        if (multiSel_) ImGui::PopStyleColor();
+    }
+    ImGui::SameLine();
+    {
+        char sb2[64];
+        std::snprintf(sb2, sizeof(sb2), "场景 %d/%d", activeScene_ + 1, (int)(scenes_.empty() ? 1 : scenes_.size()));
+        if (ImGui::Button(sb2, ImVec2(bw + 24.0f, 0))) showScenes_ = true;
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("一个工程可以有多页界面：主菜单、设置页 …");
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("变量表：声明变量并绑定到控件，导出的代码会用它");
 
@@ -555,7 +582,13 @@ void Editor::DrawPreviewPanel() {
                     }
                 }
             }
-            SelectNode(hit);
+            if (multiSel_ && hit >= 0) {
+                ToggleSelect(hit);
+                status_ = "多选：已选 " + std::to_string(selIds_.size()) + " 个";
+                statusTime_ = 1.6f;
+            } else {
+                SelectNode(hit);
+            }
             if (hit < 0) {
                 status_ = "已取消选择";
                 statusTime_ = 1.5f;
@@ -588,6 +621,64 @@ void Editor::DrawPreviewPanel() {
 
 // ============================ 右：属性 ============================
 void Editor::DrawPropertyPanel() {
+    // 多选：批量视图优先，这里只做能批量做的事
+    if (HasMulti()) {
+        ImGui::TextColored(ImVec4(0.30f, 0.55f, 0.96f, 1.0f), "已选 %d 个控件", (int)selIds_.size());
+        ImGui::TextDisabled("多选模式 · 只给批量操作");
+        ImGui::Separator();
+
+        float q = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+        if (ImGui::Button("批量复制", ImVec2(q, 0))) DuplicateSelectedBatch();
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.46f, 0.15f, 0.17f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.58f, 0.19f, 0.22f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.38f, 0.11f, 0.13f, 1.0f));
+        if (ImGui::Button("批量删除", ImVec2(q, 0))) DeleteSelectedBatch();
+        ImGui::PopStyleColor(3);
+
+        ImGui::Separator();
+        ImGui::TextDisabled("批量绑定变量（只绑类型相符的）");
+        std::string cur = "选一个变量…";
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::BeginCombo("##batchbind", cur.c_str())) {
+            for (size_t i = 0; i < vars_.size(); ++i) {
+                std::string item = vars_[i].name + "  ·  " + VarKindName(vars_[i].kind);
+                if (ImGui::Selectable(item.c_str())) {
+                    PushUndo();
+                    int hit = BindSelectedToVar(vars_[i].name);
+                    status_ = "已绑定 " + std::to_string(hit) + " 个控件到 " + vars_[i].name;
+                    statusTime_ = 2.0f;
+                }
+            }
+            if (vars_.empty()) ImGui::TextDisabled("变量表还是空的");
+            ImGui::EndCombo();
+        }
+
+        ImGui::Separator();
+        // 逐条列出来，点谁就取消谁
+        for (size_t i = 0; i < selIds_.size(); ++i) {
+            Node* sn = FindNode(roots_, selIds_[i]);
+            if (!sn) continue;
+            ImGui::PushID(sn->id);
+            std::string lbl = sn->label.empty() ? kNodeTypes[sn->type].name : sn->label;
+            if (ImGui::SmallButton(("× " + lbl).c_str())) {
+                ToggleSelect(sn->id);
+                ImGui::PopID();
+                break;
+            }
+            ImGui::PopID();
+        }
+
+        ImGui::Separator();
+        if (ImGui::Button("退出多选", ImVec2(-1, 0))) {
+            multiSel_ = false;
+            int keep = selectedId_;
+            selIds_.clear();
+            if (keep >= 0) selIds_.push_back(keep);
+        }
+        return;
+    }
+
     Node* n = Selected();
     if (!n) {
         ImGui::TextDisabled("未选中控件");
@@ -1184,6 +1275,8 @@ Node* Editor::Selected() { return FindNode(roots_, selectedId_); }
 
 void Editor::SelectNode(int id) {
     selectedId_ = id;
+    selIds_.clear();
+    if (id >= 0) selIds_.push_back(id);
     previewDirty_ = true;
     bufOwner_ = -1;  // 触发一次属性缓冲刷新
 }
@@ -1493,6 +1586,82 @@ void Editor::DuplicateSelected() {
     statusTime_ = 1.5f;
 }
 
+void Editor::ToggleSelect(int id) {
+    if (id < 0) return;
+    for (size_t i = 0; i < selIds_.size(); ++i) {
+        if (selIds_[i] == id) {
+            selIds_.erase(selIds_.begin() + i);
+            selectedId_ = selIds_.empty() ? -1 : selIds_.back();
+            previewDirty_ = true;
+            return;
+        }
+    }
+    selIds_.push_back(id);
+    selectedId_ = id;
+    previewDirty_ = true;
+}
+
+void Editor::DeleteSelectedBatch() {
+    if (selIds_.empty()) return;
+    PushUndo();
+    std::vector<int> ids = selIds_;
+    int n = 0;
+    for (size_t i = 0; i < ids.size(); ++i) {
+        if (!FindNode(roots_, ids[i])) continue;
+        RemoveNode(roots_, ids[i]);
+        ++n;
+    }
+    selIds_.clear();
+    selectedId_ = -1;
+    TouchProject();
+    status_ = "已删除 " + std::to_string(n) + " 个控件";
+    statusTime_ = 1.8f;
+}
+
+void Editor::DuplicateSelectedBatch() {
+    if (selIds_.empty()) return;
+    PushUndo();
+    std::vector<int> made;
+    // 逐个复制到各自父级的同一位置后面：复制顺序稳定，兄弟顺序不会乱
+    std::vector<int> ids = selIds_;
+    for (size_t k = 0; k < ids.size(); ++k) {
+        Node* n = FindNode(roots_, ids[k]);
+        if (!n) continue;
+        std::vector<Node>* sib = FindSiblings(roots_, n->id);
+        if (!sib) continue;
+        int idx = -1;
+        for (size_t i = 0; i < sib->size(); ++i)
+            if (sib->at(i).id == n->id) { idx = (int)i; break; }
+        if (idx < 0) continue;
+        Node copy = CloneNodeWithNewIds(sib->at(idx), &nextId_);
+        made.push_back(copy.id);
+        sib->insert(sib->begin() + idx + 1, copy);
+    }
+    selIds_ = made;
+    selectedId_ = made.empty() ? -1 : made.back();
+    TouchProject();
+    status_ = "已复制 " + std::to_string(made.size()) + " 个控件";
+    statusTime_ = 1.8f;
+}
+
+int Editor::BindSelectedToVar(const std::string& varName) {
+    if (varName.empty() || selIds_.empty()) return 0;
+    VarDecl* d = FindVar(varName);
+    if (!d) return 0;
+    int hit = 0;
+    for (size_t k = 0; k < selIds_.size(); ++k) {
+        Node* n = FindNode(roots_, selIds_[k]);
+        if (!n || !kNodeTypes[n->type].stateful) continue;
+        int need = VarKindFromNodeType(n->type);
+        if (need < 0) continue;
+        if (!VarKindCompatible(d->kind, need)) continue;   // 类型不合的不硬绑
+        n->bindVarName = varName;
+        ++hit;
+    }
+    if (hit) TouchProject();
+    return hit;
+}
+
 void Editor::DeleteSelected() {
     Node* n = Selected();
     if (!n) return;
@@ -1550,9 +1719,12 @@ void Editor::ExportToFile(int kind) {
 
 // ============================ 撤销 / 重做 ============================
 void Editor::PushUndo() {
+    SyncScene();
     Snapshot snap;
     snap.roots = roots_;
     snap.vars = vars_;
+    snap.scenes = scenes_;
+    snap.activeScene = activeScene_;
     snap.selectedId = selectedId_;
     snap.nextId = nextId_;
     undoStack_.push_back(snap);
@@ -1576,11 +1748,23 @@ void Editor::DoUndo() {
     const Snapshot& prev = undoStack_.back();
     roots_ = prev.roots;
     vars_ = prev.vars;
+    scenes_ = prev.scenes;
+    activeScene_ = prev.activeScene;
+    if (scenes_.empty()) { Scene sc; sc.name = "场景 1"; sc.roots = roots_; scenes_.push_back(sc); activeScene_ = 0; }
+    if (activeScene_ < 0 || activeScene_ >= (int)scenes_.size()) activeScene_ = 0;
+    roots_ = scenes_[activeScene_].roots;
     selectedId_ = prev.selectedId;
     nextId_ = prev.nextId;
     undoStack_.pop_back();
 
     if (selectedId_ >= 0 && FindNode(roots_, selectedId_) == nullptr) selectedId_ = -1;
+    {
+        std::vector<int> keep;
+        for (size_t i = 0; i < selIds_.size(); ++i)
+            if (FindNode(roots_, selIds_[i])) keep.push_back(selIds_[i]);
+        selIds_ = keep;
+        if (!selIds_.empty()) selectedId_ = selIds_.back();
+    }
     if (undoStack_.size() > 0 && nextId_ < 1) nextId_ = 1;
     bufOwner_ = -1;
     TouchProject();
@@ -1604,11 +1788,23 @@ void Editor::DoRedo() {
     const Snapshot& nxt = redoStack_.back();
     roots_ = nxt.roots;
     vars_ = nxt.vars;
+    scenes_ = nxt.scenes;
+    activeScene_ = nxt.activeScene;
+    if (scenes_.empty()) { Scene sc; sc.name = "场景 1"; sc.roots = roots_; scenes_.push_back(sc); activeScene_ = 0; }
+    if (activeScene_ < 0 || activeScene_ >= (int)scenes_.size()) activeScene_ = 0;
+    roots_ = scenes_[activeScene_].roots;
     selectedId_ = nxt.selectedId;
     nextId_ = nxt.nextId;
     redoStack_.pop_back();
 
     if (selectedId_ >= 0 && FindNode(roots_, selectedId_) == nullptr) selectedId_ = -1;
+    {
+        std::vector<int> keep;
+        for (size_t i = 0; i < selIds_.size(); ++i)
+            if (FindNode(roots_, selIds_[i])) keep.push_back(selIds_[i]);
+        selIds_ = keep;
+        if (!selIds_.empty()) selectedId_ = selIds_.back();
+    }
     bufOwner_ = -1;
     TouchProject();
     status_ = "已重做";
@@ -1670,7 +1866,7 @@ void Editor::DrawVirtualKeyboard() {
                              ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings;
     ImGui::Begin("输入文本##kb", nullptr, flags);
 
-    const char* tip = (kbTarget_ == 6) ? "编辑变量名"
+    const char* tip = (kbTarget_ == 6) ? (nameEditWhat_ == 1 ? "编辑场景名" : "编辑变量名")
                     : (kbTarget_ == 0) ? "编辑标签"
                     : (kbTarget_ == 1) ? "编辑变量名"
                     : (kbTarget_ == 2) ? "编辑下拉选项"
@@ -1783,9 +1979,13 @@ void Editor::DrawVirtualKeyboard() {
                     (c >= '0' && c <= '9') || c == '_')
                     v += c;
             }
-            if (varEditIdx_ >= 0 && varEditIdx_ < (int)vars_.size()) vars_[varEditIdx_].name = v;
+            if (nameEditWhat_ == 1) {
+                if (varEditIdx_ >= 0 && varEditIdx_ < (int)scenes_.size()) scenes_[varEditIdx_].name = v;
+            } else if (varEditIdx_ >= 0 && varEditIdx_ < (int)vars_.size()) {
+                vars_[varEditIdx_].name = v;
+            }
             TouchProject();
-            status_ = "变量名已更新";
+            status_ = (nameEditWhat_ == 1) ? "场景名已更新" : "变量名已更新";
             statusTime_ = 1.5f;
         } else {
         Node* n = FindNode(roots_, kbNodeId_);
@@ -1966,8 +2166,14 @@ void Editor::OpenInput(int target, Node* n) {
         if (target != 3) PushUndo();      // 记录编辑前状态，取消时撤销这一步即可
         sysTarget_ = target;
         sysNodeId_ = (target == 3 || target == 6) ? -1 : n->id;
-        if (target == 6) sysBackup_ = (varEditIdx_ >= 0 && varEditIdx_ < (int)vars_.size())
-                                        ? vars_[varEditIdx_].name : std::string();
+        if (target == 6) {
+            if (nameEditWhat_ == 1)
+                sysBackup_ = (varEditIdx_ >= 0 && varEditIdx_ < (int)scenes_.size())
+                                 ? scenes_[varEditIdx_].name : std::string();
+            else
+                sysBackup_ = (varEditIdx_ >= 0 && varEditIdx_ < (int)vars_.size())
+                                 ? vars_[varEditIdx_].name : std::string();
+        }
         else if (target == 0) sysBackup_ = n->label;
         else if (target == 1) sysBackup_ = n->varName;
         else if (target == 2) sysBackup_ = n->comboItems;
@@ -2035,10 +2241,18 @@ void Editor::SyncSystemInput() {
                 (c >= '0' && c <= '9') || c == '_')
                 v += c;
         }
-        if (varEditIdx_ >= 0 && varEditIdx_ < (int)vars_.size()) vars_[varEditIdx_].name = v;
+        if (nameEditWhat_ == 1) {
+            if (varEditIdx_ >= 0 && varEditIdx_ < (int)scenes_.size()) scenes_[varEditIdx_].name = v;
+        } else if (varEditIdx_ >= 0 && varEditIdx_ < (int)vars_.size()) {
+            vars_[varEditIdx_].name = v;
+        }
         if (JavaInputTakeCommit()) {
-            if (varEditIdx_ >= 0 && varEditIdx_ < (int)vars_.size() && vars_[varEditIdx_].name.empty())
+            if (nameEditWhat_ == 1) {
+                if (varEditIdx_ >= 0 && varEditIdx_ < (int)scenes_.size() && scenes_[varEditIdx_].name.empty())
+                    scenes_[varEditIdx_].name = "场景 " + std::to_string(varEditIdx_ + 1);
+            } else if (varEditIdx_ >= 0 && varEditIdx_ < (int)vars_.size() && vars_[varEditIdx_].name.empty()) {
                 vars_[varEditIdx_].name = "var" + std::to_string(varEditIdx_ + 1);
+            }
             sysTarget_ = -1;
             JavaInputClose(false);
             TouchProject();
@@ -2093,7 +2307,7 @@ void Editor::DrawSystemInputBar() {
     if (sysTarget_ < 0) return;
 
     ImGuiIO& io = ImGui::GetIO();
-    const char* what = (sysTarget_ == 6) ? "变量名"
+    const char* what = (sysTarget_ == 6) ? (nameEditWhat_ == 1 ? "场景名" : "变量名")
                      : (sysTarget_ == 0) ? "标签"
                      : (sysTarget_ == 1) ? "变量名"
                      : (sysTarget_ == 2) ? "选项"
@@ -2273,7 +2487,10 @@ void Editor::CollectTextChars(std::string& out) const {
            "试玩时操作控件值会跟着变"
            // 主题预设 / 样式槽
            "主题预设深色浅色经典圆润高对比我的样式存工程目录换机不带槽空已存样式"
-           "恢复默认";
+           "恢复默认"
+           // 多选 / 多场景
+           "多选加选取消批量复制删除绑定选一个变量还空逐条点谁场景改名当前工程共"
+           "个新建空白至少保留一个切换进撤销栈按错撤销即可顶层节点";
 }
 
 void Editor::NotifyFontChanged(const char* msg) {
@@ -2838,6 +3055,7 @@ void Editor::DrawVarsPopup() {
         bool editing = (sysTarget_ == 6 && varEditIdx_ == (int)i);
         std::string nb = v.name + (editing ? " ✎" : "");
         if (ImGui::Button(nb.c_str(), ImVec2(150, 0))) {
+            nameEditWhat_ = 0;
             varEditIdx_ = (int)i;
             OpenInput(6, nullptr);
         }
@@ -2995,14 +3213,19 @@ void Editor::DrawTreePanel() {
                                        ImGuiTreeNodeFlags_SpanAvailWidth |
                                        ImGuiTreeNodeFlags_DefaultOpen;
             if (n.children.empty()) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
-            if (n.id == selectedId_) flags |= ImGuiTreeNodeFlags_Selected;
+            bool inSel = false;
+            for (size_t k = 0; k < selIds_.size(); ++k) if (selIds_[k] == n.id) inSel = true;
+            if (inSel) flags |= ImGuiTreeNodeFlags_Selected;
 
             std::string caption = n.label.empty() ? std::string("（空）") : n.label;
             caption += "  ·  " + std::string(kNodeTypes[n.type].name);
             if (!n.bindVarName.empty()) caption += "  →" + n.bindVarName;
 
             bool isOpen = ImGui::TreeNodeEx("##t", flags, "%s", caption.c_str());
-            if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) SelectNode(n.id);
+            if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
+                if (multiSel_) ToggleSelect(n.id);
+                else SelectNode(n.id);
+            }
 
             if (isOpen && !n.children.empty()) {
                 walk(n.children, depth + 1);
@@ -3022,4 +3245,56 @@ void Editor::DrawTreePanel() {
     } else {
         ImGui::TextDisabled("未选中");
     }
+}
+
+// ============================ 场景管理 ============================
+static bool s_scenePopPrev = false;
+void Editor::DrawScenePopup() {
+    if (!showScenes_) { s_scenePopPrev = false; return; }
+    ImGuiIO& io = ImGui::GetIO();
+    float w = io.DisplaySize.x * 0.46f;
+    if (w > 460.0f) w = 460.0f;
+    if (w < 280.0f) w = 280.0f;
+    ImGui::SetNextWindowSize(ImVec2(w, 0), ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.42f),
+                            ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    bool open = true;
+    ImGui::Begin("场景", &open, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
+    if (!open) { showScenes_ = false; ImGui::End(); return; }
+
+    if (!s_scenePopPrev) SyncScene();   // 只在打开时同步一次，别每帧拷整棵树
+    s_scenePopPrev = true;
+    ImGui::TextDisabled("当前工程共 %d 个场景，导出的是当前场景", (int)scenes_.size());
+    ImGui::Separator();
+
+    for (size_t i = 0; i < scenes_.size(); ++i) {
+        ImGui::PushID((int)i + 5000);
+        bool act = ((int)i == activeScene_);
+        if (act) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.45f, 0.80f, 0.60f, 1.0f));
+        std::string nm = scenes_[i].name + (act ? "  ·当前" : "");
+        if (ImGui::Button(nm.c_str(), ImVec2(150, 0))) SwitchScene((int)i);
+        if (act) ImGui::PopStyleColor();
+        ImGui::SameLine();
+        // 改个名：复用名字输入通道（target 6 + nameEditWhat_ = 1）
+        if (ImGui::SmallButton("改名")) {
+            nameEditWhat_ = 1;
+            varEditIdx_ = (int)i;
+            OpenInput(6, nullptr);
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(scenes_.size() <= 1);
+        if (ImGui::SmallButton("删除")) DeleteScene((int)i);
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::TextDisabled("%d 个顶层节点", (int)scenes_[i].roots.size());
+        ImGui::PopID();
+    }
+
+    ImGui::Separator();
+    if (ImGui::Button("＋ 新建空白场景", ImVec2(-1, 0))) {
+        NewScene();
+        showScenes_ = false;
+    }
+    ImGui::TextDisabled("切换/新建/删除都进撤销栈，按错了撤销即可");
+    ImGui::End();
 }

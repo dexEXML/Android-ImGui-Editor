@@ -475,8 +475,22 @@ void Editor::RenderPreviewPass(float dt) {
             }
         }
 
-        // 选中框
-        if (selectedId_ >= 0) {
+        // 选中框：多选时每个选中的都画，最后一个（主选）画粗一点
+        if (!selIds_.empty()) {
+            for (size_t k = 0; k < selIds_.size(); ++k) {
+                int sid = selIds_[k];
+                bool primary = (sid == selectedId_);
+                for (size_t i = 0; i < pickRects_.size(); ++i) {
+                    if (pickRects_[i].id != sid) continue;
+                    ImGui::GetForegroundDrawList()->AddRect(
+                        ImVec2(pickRects_[i].min.x - 2, pickRects_[i].min.y - 2),
+                        ImVec2(pickRects_[i].max.x + 2, pickRects_[i].max.y + 2),
+                        primary ? IM_COL32(255, 197, 61, 255) : IM_COL32(120, 200, 255, 220),
+                        3.0f, 0, primary ? 1.8f : 1.2f);
+                    break;
+                }
+            }
+        } else if (selectedId_ >= 0) {
             for (size_t i = 0; i < pickRects_.size(); ++i) {
                 if (pickRects_[i].id != selectedId_) continue;
                 ImGui::GetForegroundDrawList()->AddRect(
@@ -1401,6 +1415,71 @@ void Editor::EnsureBoundVars() {
     fix(roots_);
 }
 
+void Editor::SyncScene() {
+    if (scenes_.empty()) {
+        Scene sc;
+        sc.name = "场景 1";
+        sc.roots = roots_;
+        scenes_.push_back(sc);
+        activeScene_ = 0;
+        return;
+    }
+    if (activeScene_ < 0 || activeScene_ >= (int)scenes_.size()) activeScene_ = 0;
+    scenes_[activeScene_].roots = roots_;
+}
+
+void Editor::SwitchScene(int idx) {
+    if (idx < 0 || idx >= (int)scenes_.size()) return;
+    if (idx == activeScene_) return;
+    SyncScene();
+    PushUndo();
+    activeScene_ = idx;
+    roots_ = scenes_[idx].roots;
+    selectedId_ = -1;
+    selIds_.clear();
+    bufOwner_ = -1;
+    previewDirty_ = true;
+    status_ = "切到「" + scenes_[idx].name + "」";
+    statusTime_ = 1.8f;
+}
+
+void Editor::NewScene() {
+    SyncScene();
+    PushUndo();
+    Scene sc;
+    sc.name = "场景 " + std::to_string(scenes_.size() + 1);
+    scenes_.push_back(sc);
+    activeScene_ = (int)scenes_.size() - 1;
+    roots_.clear();
+    selectedId_ = -1;
+    selIds_.clear();
+    previewDirty_ = true;
+    status_ = "新建「" + sc.name + "」";
+    statusTime_ = 1.8f;
+}
+
+void Editor::DeleteScene(int idx) {
+    if (idx < 0 || idx >= (int)scenes_.size()) return;
+    if (scenes_.size() <= 1) {
+        status_ = "至少保留一个场景";
+        statusTime_ = 2.0f;
+        return;
+    }
+    SyncScene();
+    PushUndo();
+    std::string gone = scenes_[idx].name;
+    scenes_.erase(scenes_.begin() + idx);
+    if (activeScene_ >= (int)scenes_.size()) activeScene_ = (int)scenes_.size() - 1;
+    if (idx < activeScene_) --activeScene_;
+    if (activeScene_ < 0) activeScene_ = 0;
+    roots_ = scenes_[activeScene_].roots;
+    selectedId_ = -1;
+    selIds_.clear();
+    previewDirty_ = true;
+    status_ = "已删除「" + gone + "」";
+    statusTime_ = 1.8f;
+}
+
 void Editor::NewProject() {
     roots_.clear();
     selectedId_ = -1;
@@ -1456,6 +1535,17 @@ void Editor::NewProject() {
     win.children.push_back(cbx);
 
     roots_.push_back(win);
+
+    // 新建工程 = 单场景，场景表重建
+    scenes_.clear();
+    Scene sc0;
+    sc0.name = "场景 1";
+    sc0.roots = roots_;
+    scenes_.push_back(sc0);
+    activeScene_ = 0;
+    selIds_.clear();
+    previewDirty_ = true;
+
     dirty_ = true;
     status_ = "已新建示例项目";
     statusTime_ = 2.0f;
@@ -1474,11 +1564,16 @@ bool Editor::SaveProject(std::string* err) {
         if (err) *err = "无法写入 " + path;
         return false;
     }
-    f << "IMGUI-EDITOR 1\n";
+    SyncScene();
+    f << "IMGUI-EDITOR 2\n";
     f << "nextId " << nextId_ << "\n";
-    f << "roots " << roots_.size() << "\n";
-    for (size_t i = 0; i < roots_.size(); ++i) {
-        WriteNode(f, roots_[i]);
+    f << "scenes " << scenes_.size() << "\n";
+    for (size_t si = 0; si < scenes_.size(); ++si) {
+        f << "scene " << EscapeField(scenes_[si].name) << "\n";
+        f << "roots " << scenes_[si].roots.size() << "\n";
+        for (size_t i = 0; i < scenes_[si].roots.size(); ++i) {
+            WriteNode(f, scenes_[si].roots[i]);
+        }
     }
     // 变量表放在节点后面：老版本读到 k 就 break，多余的行会被忽略，向后兼容
     f << "vars " << vars_.size() << "\n";
@@ -1516,11 +1611,43 @@ bool Editor::LoadProject(std::string* err) {
     std::string tag;
     int nextId = 1, count = 0;
     f >> tag >> nextId;
-    f >> tag >> count;
 
-    roots_.clear();
-    for (int i = 0; i < count; ++i) {
-        roots_.push_back(ReadNode(f));
+    scenes_.clear();
+    activeScene_ = 0;
+
+    if (version >= 2) {
+        int scCount = 0;
+        f >> tag >> scCount;
+        for (int si = 0; si < scCount && si < 64; ++si) {
+            std::string kw;
+            if (!(f >> kw) || kw != "scene") break;
+            std::string line;
+            std::getline(f, line);
+            if (!line.empty() && line[0] == ' ') line = line.substr(1);
+            Scene sc;
+            sc.name = UnescapeField(line);
+            if (sc.name.empty()) sc.name = "场景 " + std::to_string(si + 1);
+            int rc = 0;
+            if (!(f >> kw) || kw != "roots") break;
+            if (!(f >> rc)) break;
+            for (int k = 0; k < rc; ++k) sc.roots.push_back(ReadNode(f));
+            scenes_.push_back(sc);
+        }
+        if (scenes_.empty()) scenes_.push_back(Scene());
+        roots_ = scenes_[0].roots;
+        activeScene_ = 0;
+    } else {
+        // 老工程（v1）：只有一个场景，读到就直接当场景 1
+        f >> tag >> count;
+        roots_.clear();
+        for (int i = 0; i < count; ++i) {
+            roots_.push_back(ReadNode(f));
+        }
+        Scene sc;
+        sc.name = "场景 1";
+        sc.roots = roots_;
+        scenes_.push_back(sc);
+        activeScene_ = 0;
     }
     nextId_ = nextId;
     if (nextId_ < 2) nextId_ = 100;

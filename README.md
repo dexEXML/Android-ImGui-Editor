@@ -45,6 +45,10 @@ A drag-and-drop visual editor for Dear ImGui running on Android, built with **ND
 - **变量表**：声明 bool/int/float/text/vec 变量，控件可绑定变量；导出时用变量名与变量初值，多个控件共用同一变量只声明一次
 - **层级树**：与画布双向联动的场景树，容器节点可展开，树里直接点选
 - 检查器叠加：预览上叠出每个控件的名字与尺寸；变量监视器：试玩时实时查看绑定变量的值
+- **多选**：批量复制、批量删除、批量绑定同一个变量，画布与层级树同步高亮
+- **多场景**：一个工程多页界面（主菜单 / 设置页 …），可新建、改名、删除，切换进撤销栈
+- 主题预设：深色 / 浅色 / 经典 / 圆润 / 高对比，加三个自定义样式槽
+- 预览脏标记：静态画面不重画，编辑态 4fps 心跳、试玩态 30fps
 
 **English**
 
@@ -62,6 +66,10 @@ A drag-and-drop visual editor for Dear ImGui running on Android, built with **ND
 - **Variable table**: declare bool/int/float/text/vec variables, bind widgets to them; export uses the variable name and its initial value, and a variable shared by several widgets is declared only once
 - **Hierarchy tree**: scene tree synced both ways with the canvas; containers expand, click a row to select
 - Inspector overlay: draw each widget's name and size on the preview; variable monitor: watch bound variable values while playing
+- **Multi-select**: batch duplicate, batch delete, batch-bind one variable; canvas and hierarchy tree highlight together
+- **Multi-scene**: several screens per project (main menu / settings …), create, rename, delete, undoable
+- Theme presets: dark / light / classic / soft / high-contrast, plus three custom slots
+- Preview dirty-flag: static frames are not redrawn (4 fps heartbeat in edit mode, 30 fps in play mode)
 
 ---
 
