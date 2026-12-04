@@ -25,7 +25,7 @@ A drag-and-drop visual editor for Dear ImGui running on Android, built with **ND
 > 💬 QQ Group（交流群）: **749827214**
 
 ---
-
+![中文界面](APP screenshot.jpg
 ## 功能特性 / Features
 
 **中文**
