@@ -306,7 +306,7 @@ void Editor::DrawToolbar() {
 
     // 右上角：中英切换独立一颗，固定贴行尾
     {
-        const float bwLang = 56.0f;
+        const float bwLang = 96.0f;   // 中文/EN 两字宽 + 内边距，太窄会挤成一条
         float x = ImGui::GetWindowContentRegionMax().x - bwLang;
         if (x < 0) x = 0;
         ImGui::SameLine(x);
